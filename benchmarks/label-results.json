@@ -1,0 +1,107 @@
+{
+  "model": "gpt-6-luna",
+  "effort": "low",
+  "tier": "standard",
+  "codex": "0.178.0",
+  "itemsPerDataset": 250,
+  "sha256": {
+    "public.json": "998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000",
+    "enriched.json": "23ed75c4942e03bf30606e0d1d2217535c574c10635f5b96984053763d8ed101"
+  },
+  "archivedJevCorrect": {
+    "jev_bare": {
+      "sst2": 229,
+      "emotion": 140,
+      "ag_news": 228,
+      "banking77": 191
+    },
+    "jev_enriched": {
+      "sst2": 238,
+      "emotion": 136,
+      "ag_news": 229,
+      "banking77": 191
+    }
+  },
+  "trials": [
+    {
+      "options": "descriptions",
+      "byDataset": {
+        "sst2": 234,
+        "banking77": 185,
+        "ag_news": 220,
+        "emotion": 157
+      },
+      "items": 1000,
+      "correct": 796,
+      "accuracy": 0.796,
+      "seconds": 36.8239347,
+      "itemsPerSecond": 27.1562506328255,
+      "scheduledRequests": 10,
+      "meteringComplete": true,
+      "meteredRequests": 10,
+      "input": 83661,
+      "cached": 0,
+      "output": 15951
+    },
+    {
+      "options": "names",
+      "byDataset": {
+        "sst2": 230,
+        "banking77": 186,
+        "ag_news": 225,
+        "emotion": 152
+      },
+      "items": 1000,
+      "correct": 793,
+      "accuracy": 0.793,
+      "seconds": 16.6991692,
+      "itemsPerSecond": 59.883218621438964,
+      "scheduledRequests": 10,
+      "meteringComplete": true,
+      "meteredRequests": 10,
+      "input": 71269,
+      "cached": 0,
+      "output": 6127
+    },
+    {
+      "options": "names",
+      "byDataset": {
+        "sst2": 229,
+        "banking77": 191,
+        "ag_news": 225,
+        "emotion": 146
+      },
+      "items": 1000,
+      "correct": 791,
+      "accuracy": 0.791,
+      "seconds": 16.2491103,
+      "itemsPerSecond": 61.541831001048706,
+      "scheduledRequests": 10,
+      "meteringComplete": true,
+      "meteredRequests": 10,
+      "input": 71609,
+      "cached": 7133,
+      "output": 6128
+    },
+    {
+      "options": "descriptions",
+      "byDataset": {
+        "sst2": 235,
+        "banking77": 191,
+        "ag_news": 222,
+        "emotion": 152
+      },
+      "items": 1000,
+      "correct": 800,
+      "accuracy": 0.8,
+      "seconds": 33.1016988,
+      "itemsPerSecond": 30.209929890365625,
+      "scheduledRequests": 10,
+      "meteringComplete": true,
+      "meteredRequests": 10,
+      "input": 83665,
+      "cached": 2432,
+      "output": 15969
+    }
+  ]
+}

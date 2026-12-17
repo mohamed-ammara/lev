@@ -229,6 +229,7 @@ test("the benchmark runner validates input and completes a simulated MCP session
       "benchmarks/run.mjs",
       "examples/questions.json",
       "--live",
+      "--by-question",
     ],
     {
       cwd,
@@ -240,6 +241,10 @@ test("the benchmark runner validates input and completes a simulated MCP session
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.items, 3);
+  assert.deepEqual(report.byQuestion["Is there a deadline?"], {
+    items: 2,
+    correct: 1,
+  });
   assert.equal(report.meteredRequests, 1);
   assert.equal(report.input, 19);
   const incomplete = spawnSync(

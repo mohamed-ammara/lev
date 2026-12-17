@@ -1,5 +1,6 @@
 """Rebuild the public evaluation from locally downloaded datasets."""
 
+import ast
 import hashlib
 import json
 import random
@@ -75,6 +76,29 @@ def sample(rows):
     return [item for item, _ in result], scores
 
 
+def enrich(items, path):
+    # Parse the pinned literal without executing downloaded Python code.
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(raw).hexdigest() != "320ea37a8f9907c33db06270f255632875d673fa670760cc15787601a9b16872":
+        raise ValueError("Unexpected descriptions.py revision")
+    mapping = next(ast.literal_eval(node.value) for node in ast.parse(raw).body
+                   if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                   and node.targets[0].id == "ENRICHED")
+    options = json.loads(load("options.json"))
+    sets = {}
+    for dataset, labels in options.items():
+        descriptions = [mapping[dataset][label] for label in labels]
+        if len(set(descriptions)) != len(labels):
+            raise ValueError(f"Duplicate descriptions in {dataset}")
+        sets[tuple(labels)] = descriptions
+    result = []
+    for item in items:
+        choices = sets[tuple(item["choices"])]
+        index = item["choices"].index(item["expected"])
+        result.append(dict(item, choices=choices, expected=choices[index]))
+    return result
+
+
 if __name__ == "__main__":
     base = Path(sys.argv[1])
     manifest = json.loads(Path(__file__).with_name("provenance.json").read_bytes())
@@ -87,5 +111,8 @@ if __name__ == "__main__":
     if hashlib.sha256(payload).hexdigest() != manifest["workloads"]["public.json"]:
         raise ValueError("Sample differs from the reference workload")
     (base / "public.json").write_bytes(payload)
+    if len(sys.argv) == 3:
+        enriched = enrich(items, Path(sys.argv[2]))
+        (base / "enriched.json").write_bytes(json.dumps(enriched).encode())
     for key, correct in scores.items():
         print(f"{key}: {correct}/{len(items)} ({correct / len(items):.1%})")

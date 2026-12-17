@@ -47,6 +47,27 @@ Both versions classified all ten deadline items correctly in each mixed run. A u
 
 For a single scheduling comparison we cycled the 100 mixed examples in order to 5,001 items. Both runs used the revised engine and ten workers, timed from dispatch through the last answer. The old split (ten groups of 500 plus one of 1) took 87.16 seconds and used 206,525 input and 25,542 output tokens. Balancing (one group of 251 and nineteen of 250) took 53.58 seconds and used 212,418 input and 25,400 output tokens. Both returned 5,001 correct answers. This is a repeated synthetic workload and a single comparison. More requests may increase overhead on other workloads.
 
+## Label names vs descriptions
+
+We ran the same 1,000 examples in the same order through Luna Low on Standard service using Codex CLI 0.178.0 on Windows. Each trial started a fresh server and used ten parallel requests of 100 items. The order was descriptions, names, names, descriptions. All 40 requests completed with usage reported. [Raw trial results](label-results.json) include the workload hashes and archived Jev scores.
+
+| Dataset (250 items each) | Lev names | Lev descriptions | Change |
+| --- | ---: | ---: | ---: |
+| SST-2 | 91.8% | 93.8% | +2.0 pp |
+| Emotion | 59.6% | 61.8% | +2.2 pp |
+| AG News | 90.0% | 88.4% | −1.6 pp |
+| Banking77 | 75.4% | 75.2% | −0.2 pp |
+| **Overall** | **79.2%** | **79.8%** | **+0.6 pp** |
+
+| Lev option format | Correct in each run | Mean seconds | Mean input tokens | Mean output tokens |
+| --- | --- | ---: | ---: | ---: |
+| Names | 793, 791 | 16.47 | 71,439 | 6,127.5 |
+| Descriptions | 796, 800 | 34.96 | 83,663 | 15,960 |
+
+Changes are in percentage points. Timings include startup and shutdown. Cached tokens are included in input. Token counts measure usage, not subscription charges. Two repeats on one sample provide limited evidence about other workloads.
+
+The [upstream Jev runner](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/fair_jev.py) maps label names to descriptions as criteria. Lev uses the same 89 description strings as answer choices and scores them by their original label positions. Only the option format changed between Lev conditions. Lev retained its dataset-specific questions, so the two systems did not receive identical prompts.
+
 ## Rebuilding the public sample
 
 The [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench) evaluation uses the [upstream split procedure](https://github.com/zhlei07/open-system-one). Source data stays outside Git. Follow the terms of each dataset. The optional Python helper requires Python 3.11+ and PyArrow (tested with 26.0.1). No Python packages are needed for Lev itself.
@@ -68,8 +89,17 @@ python benchmarks/sample.py local/osb
 npm run benchmark -- local/osb/public.json
 ```
 
-After verifying the sample hash, the helper prints the archived Jev scores for those same rows. The generated input file excludes Jev predictions. Compare those counts with `checks.public` in [the recorded Lev run](scheduler-results.json). No API call is needed to verify the archived counts.
+After verifying the sample hash, the helper prints the archived Jev scores for those same rows. The generated input file excludes Jev predictions. Compare those counts with [the paired Lev trials](label-results.json). No API call is needed to verify the archived counts.
 
-The helper pins the exact upstream files by SHA-256 and rejects changes. It checks split order and label alignment. It draws 250 items per dataset using seed 20261216 and shuffles them together. Eligible rows have valid gold and both Jev prediction indices. These are the upstream classifier's predictions for bare and enriched labels. Lev receives only the question, text and bare label options. The reconstructed JSON used here has SHA-256 `998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000`.
+The helper pins the exact upstream files by SHA-256 and rejects changes. It checks split order and label alignment. It draws 250 items per dataset using seed 20261216 and shuffles them together. Eligible rows have valid gold and both Jev prediction indices. These are the upstream classifier's predictions for bare and enriched labels. By default Lev receives only the question, text and bare label options. The reconstructed JSON used here has SHA-256 `998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000`.
 
 For live runs set `LUNA_SERVICE_TIER` to `standard` and append `--live` to the benchmark command. A historical 100-item batch once exceeded 90 seconds. Lev now allows 180 seconds for this size.
+
+To reproduce the paired comparison, save the [pinned upstream descriptions.py](https://raw.githubusercontent.com/zhlei07/open-system-one/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/descriptions.py) in `local/osb/`. The helper verifies its checksum and reads the data without executing the file.
+
+```sh
+python benchmarks/sample.py local/osb local/osb/descriptions.py
+npm run benchmark -- local/osb/enriched.json
+```
+
+For live runs use `--live --by-question` after each JSON path, following the trial order above. This prints the questions as group names, so use it only with questions you are comfortable logging.

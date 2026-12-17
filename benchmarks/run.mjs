@@ -8,9 +8,16 @@ import { splitJobs, planBatch } from "../src/work-queue.mjs";
 import { version } from "../src/version.mjs";
 
 function main() {
-  const [file, flag, ...extra] = process.argv.slice(2);
-  if (!file || extra.length || (flag && flag !== "--live"))
-    throw Error("Usage: npm run benchmark -- file.json [--live]");
+  const [file, flag, breakdown, ...extra] = process.argv.slice(2);
+  if (
+    !file ||
+    extra.length ||
+    (flag && flag !== "--live") ||
+    (breakdown && breakdown !== "--by-question")
+  )
+    throw Error(
+      "Usage: npm run benchmark -- file.json [--live [--by-question]]",
+    );
   const rows = JSON.parse(readFileSync(file, "utf8"));
   if (!Array.isArray(rows) || !rows.length)
     throw Error("Provide a nonempty JSON array");
@@ -82,6 +89,14 @@ function main() {
   const correct = labels.filter(
     (answer, i) => answer === rows[i].expected,
   ).length;
+  const byQuestion = new Map();
+  if (breakdown)
+    for (const [i, item] of items.entries()) {
+      const group = byQuestion.get(item.question) ?? { items: 0, correct: 0 };
+      group.items++;
+      if (labels[i] === rows[i].expected) group.correct++;
+      byQuestion.set(item.question, group);
+    }
   const usage = stderr
     .split(/\r?\n/)
     .filter((l) => l.startsWith('{"input_tokens"'))
@@ -101,6 +116,7 @@ function main() {
         items: rows.length,
         correct,
         accuracy: correct / rows.length,
+        byQuestion: breakdown ? Object.fromEntries(byQuestion) : undefined,
         seconds,
         itemsPerSecond: rows.length / seconds,
         scheduledRequests: jobs.length,

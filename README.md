@@ -26,15 +26,18 @@ You'll need a ChatGPT account with access to Luna in Codex. If you need to sign 
 
 **Accuracy.** We scored the same 1,000 examples from [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench), with 250 each from SST-2, Emotion, AG News and Banking77. The published Jev predictions predate 1.16. They cannot establish how Lev compares with that release.
 
-| System | Label options | Correct | Accuracy |
+| System | Label options | Correct per 1,000 | Accuracy |
 | --- | --- | ---: | ---: |
-| Lev · Luna Low | Label names | 791 | 79.1% |
+| Lev · Luna Low | Label names | 792 | 79.2% |
+| Lev · Luna Low | Label descriptions | 798 | 79.8% |
 | Jev · archived predictions | Label names | 788 | 78.8% |
 | Jev · archived predictions | Label descriptions | 794 | 79.4% |
 
-Only three answers separate Lev from either Jev score. Lev's [recorded run](benchmarks/scheduler-results.json) used label names. Three [earlier trials](benchmarks/trials.json) of the revised prompt averaged 78.87%. These results are too close to establish a winner.
+Lev scores are averages of two runs per format on the same examples. Jev scores come from one archived prediction set per format. The four-answer gap in each comparison is too small to establish a winner.
 
-**Speed.** Lev finished the 1,000 examples in **19.18 seconds** including startup (52.1 items/second with ten parallel batches of 100). The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) reported **381 ms median latency per request**, largely due to network travel time. We have no matching Jev 1.16 batch timing, so these figures describe different workloads and cannot establish a speed advantage.
+**Speed and token use.** Lev averaged **16.47 seconds** with names and **34.96 seconds** with descriptions, including startup, using ten parallel batches of 100. Descriptions gained six correct answers per 1,000 on average and used 28.4% more total tokens. Lev returns the full selected description, which increased output length. See the [per-dataset results and token counts](benchmarks/README.md#label-names-vs-descriptions).
+
+The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) reported **381 ms median latency per request**, largely due to network travel time. We have no matching Jev 1.16 batch timing, so these figures cannot establish a speed advantage.
 
 [Reproduce the sample and check the scores](benchmarks/README.md#rebuilding-the-public-sample)
 
