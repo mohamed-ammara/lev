@@ -99,7 +99,18 @@ In a separate 18-call run with the same workload, we checked which ephemeral thr
 
 ## Lev vs Jev
 
-**Cost.** Lev uses your existing ChatGPT login in Codex. Live calls count toward your plan's usage limits. [TypeSafe's direct API pricing](https://typesafe.ai/pricing) lists Jev at **$0.042 per million input tokens** with free output. As of December 17, 2026, the [Jev 1.16 launch discount](https://typesafe.ai/blog/jev-1-16) brings `jev-1.16.0` to **$0.021 per million** through December 31, 2026 UTC. At 500 billable input tokens per decision, 1,000 decisions would cost $0.021 at the standard rate or $0.0105 during the promotion.
+**Token use and estimated API cost.** Lev averaged **89.4% fewer input tokens per classification** with label names and **90.2% fewer** with descriptions than the archived Jev runs. The workloads and request formats differed. **Jev 1.16 usage remains unmeasured.**
+
+| Label format | Lev input tokens/item | Jev input tokens/item | Lev cost/1M items | Jev standard/1M items | Jev promo/1M items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Names | 71.4 | 676.4 | $10.21 | $28.41 | $14.20 |
+| Descriptions | 83.7 | 854.0 | $16.35 | $35.87 | $17.93 |
+
+[Lev's two runs per format](benchmarks/label-results.json) used Luna Low on Standard with ten workers, each processing 100 items from a 1,000-example sample. All calls completed. The archived Jev benchmark used eight concurrent requests with one example per request. Its [names run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) recorded 6,764,108 input tokens over 10,000 classifications. Its [descriptions run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev_enriched.json) recorded 8,526,208 over 9,984 completed classifications, excluding 16 timeouts.
+
+Lev uses your Codex subscription and counts toward its limits. To estimate an equivalent API cost, we applied [GPT-6 Luna rates](https://developers.openai.com/api/docs/models) of $0.10 per million input tokens and $0.50 per million output tokens, without cache discounts. Lev averaged 6.13 output tokens per item with names and 15.96 with descriptions. Costs use unrounded averages.
+
+Both Jev columns apply [TypeSafe's direct API rates](https://typesafe.ai/pricing) to historical token counts. Standard pricing is $0.042 per million input tokens with free output. The $0.021 promotional rate applies only to `jev-1.16.0` through December 31, 2026 UTC. The promo estimate assumes unchanged token usage from the older model.
 
 **Batching.** [TypeSafe's Jev API](https://typesafe.ai/pricing) evaluates multiple questions in parallel against one shared `state` per request. We couldn't verify native batching of independent documents in that API. For separate records, the two MCP servers below offer different workflows.
 
