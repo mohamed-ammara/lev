@@ -17,7 +17,9 @@ On Windows, check for Codex Desktop before installing a separate CLI.
 Verify both tools and tell me if I need to restart.
 ```
 
-On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.openai.com/codex/app/windows/) (the `OpenAI.Codex` package, shown as ChatGPT in Start). You'll need a ChatGPT account with access to Luna in Codex. If you need to sign in, do it in Codex. Never paste passwords or tokens into chat.
+**Don't have Codex installed?** Your AI assistant can help install and configure it for you. Lev works with Claude Code, Cursor and other MCP clients, but uses only GPT-6 Luna Low through Codex for inference. You'll need a ChatGPT account with Luna access. No separate API key is needed.
+
+On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.openai.com/codex/app/windows/) (the `OpenAI.Codex` package, shown as ChatGPT in Start). If you need to sign in, do it in Codex. Never paste passwords or tokens into chat.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
