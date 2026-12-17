@@ -65,12 +65,14 @@ def sample(rows):
             raise ValueError(f"Prediction mismatch at index {index}")
         if all(isinstance(pred[k], int) and 0 <= pred[k] < len(labels)
                for k in ("gold", "jev_bare", "jev_enriched")):
-            eligible[name].append(dict(question=questions[name], text=text,
-                                       choices=labels, expected=labels[gold]))
+            item = dict(question=questions[name], text=text, choices=labels, expected=labels[gold])
+            eligible[name].append((item, pred))
     rng = random.Random(20261216)
     result = [row for group in eligible.values() for row in rng.sample(group, 250)]
     rng.shuffle(result)
-    return result
+    scores = {key: sum(pred[key] == pred["gold"] for _, pred in result)
+              for key in ("jev_bare", "jev_enriched")}
+    return [item for item, _ in result], scores
 
 
 if __name__ == "__main__":
@@ -80,7 +82,10 @@ if __name__ == "__main__":
         with (base / name).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Dataset version mismatch for {name}")
-    payload = json.dumps(sample(rebuild())).encode()
+    items, scores = sample(rebuild())
+    payload = json.dumps(items).encode()
     if hashlib.sha256(payload).hexdigest() != manifest["workloads"]["public.json"]:
         raise ValueError("Sample differs from the reference workload")
     (base / "public.json").write_bytes(payload)
+    for key, correct in scores.items():
+        print(f"{key}: {correct}/{len(items)} ({correct / len(items):.1%})")

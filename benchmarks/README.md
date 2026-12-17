@@ -68,6 +68,8 @@ python benchmarks/sample.py local/osb
 npm run benchmark -- local/osb/public.json
 ```
 
+After verifying the sample hash, the helper prints the archived Jev scores for those same rows. The generated input file excludes Jev predictions. Compare those counts with `checks.public` in [the recorded Lev run](scheduler-results.json). No API call is needed to verify the archived counts.
+
 The helper pins the exact upstream files by SHA-256 and rejects changes. It checks split order and label alignment. It draws 250 items per dataset using seed 20261216 and shuffles them together. Eligible rows have valid gold and both Jev prediction indices. These are the upstream classifier's predictions for bare and enriched labels. Lev receives only the question, text and bare label options. The reconstructed JSON used here has SHA-256 `998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000`.
 
 For live runs set `LUNA_SERVICE_TIER` to `standard` and append `--live` to the benchmark command. A historical 100-item batch once exceeded 90 seconds. Lev now allows 180 seconds for this size.

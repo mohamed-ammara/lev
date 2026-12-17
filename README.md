@@ -20,6 +20,24 @@ You'll need a ChatGPT account with access to Luna in Codex. If you need to sign 
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
+## Lev vs Jev
+
+**Cost.** Lev uses your existing ChatGPT login in Codex. Live calls count toward your plan's usage limits. [TypeSafe's direct API pricing](https://typesafe.ai/pricing) lists Jev at **$0.042 per million input tokens** with free output. As of December 17, 2026, the [Jev 1.16 launch discount](https://typesafe.ai/blog/jev-1-16) brings `jev-1.16.0` to **$0.021 per million** through December 31, 2026 UTC. At 500 billable input tokens per decision, 1,000 decisions would cost $0.021 at the standard rate or $0.0105 during the promotion.
+
+**Accuracy.** We scored the same 1,000 examples from [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench), with 250 each from SST-2, Emotion, AG News and Banking77. The published Jev predictions predate 1.16. They cannot establish how Lev compares with that release.
+
+| System | Label options | Correct | Accuracy |
+| --- | --- | ---: | ---: |
+| Lev · Luna Low | Label names | 791 | 79.1% |
+| Jev · archived predictions | Label names | 788 | 78.8% |
+| Jev · archived predictions | Label descriptions | 794 | 79.4% |
+
+Only three answers separate Lev from either Jev score. Lev's [recorded run](benchmarks/scheduler-results.json) used label names. Three [earlier trials](benchmarks/trials.json) of the revised prompt averaged 78.87%. These results are too close to establish a winner.
+
+**Speed.** Lev finished the 1,000 examples in **19.18 seconds** including startup (52.1 items/second with ten parallel batches of 100). The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) reported **381 ms median latency per request**, largely due to network travel time. We have no matching Jev 1.16 batch timing, so these figures describe different workloads and cannot establish a speed advantage.
+
+[Reproduce the sample and check the scores](benchmarks/README.md#rebuilding-the-public-sample)
+
 ## Manual setup
 
 1. Install Node.js 22 or newer and the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` and choose ChatGPT if you aren't already signed in. You'll need an account with access to `gpt-6-luna`.
