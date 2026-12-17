@@ -1,0 +1,18 @@
+[
+  {
+    "question": "Is there a deadline?",
+    "text": "Please review PR 7.",
+    "expected": "no"
+  },
+  {
+    "question": "Is there a deadline?",
+    "text": "Please review PR 7 by Friday.",
+    "expected": "yes"
+  },
+  {
+    "question": "Which team should handle this?",
+    "text": "My invoice was charged twice.",
+    "choices": ["billing", "sales", "access"],
+    "expected": "billing"
+  }
+]

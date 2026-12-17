@@ -1,0 +1,507 @@
+import { cwd, handshake, cleanEnv, hello } from "./helpers.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { frames, MAX_FRAME, checkOutput } from "../src/limits.mjs";
+import { existsSync } from "node:fs";
+import { setTimeout as pause } from "node:timers/promises";
+import { adaptiveBulk, splitJobs } from "../src/work-queue.mjs";
+import { validate, validateItems } from "../src/tools.mjs";
+import { saveSettings } from "../src/config.mjs";
+
+const args = ["--import", "./test/mock-codex.mjs", "src/lev.mjs"];
+const packet = (id, method, params) => ({ jsonrpc: "2.0", id, method, params });
+const call = (id, text) =>
+  packet(id, "tools/call", {
+    name: "judge",
+    arguments: { question: "Is there a deadline?", text },
+  });
+const lines = (messages) =>
+  messages.map((m) => JSON.stringify(m) + "\n").join("");
+function fixture(t, mode = "ok") {
+  const root = mkdtempSync(join(tmpdir(), "lev-probe-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const env = {
+    ...cleanEnv(),
+    NODE_OPTIONS: "",
+    USERPROFILE: root,
+    HOME: root,
+    CODEX_HOME: "",
+    LUNA_SERVICE_TIER: "standard",
+    FAKE_CODEX: mode,
+    LUNA_METER: "1",
+    TRACE: join(root, "trace"),
+  };
+  function run(messages) {
+    const r = spawnSync(process.execPath, args, {
+      cwd,
+      input: Buffer.isBuffer(messages)
+        ? Buffer.concat([Buffer.from(handshake), messages])
+        : handshake + lines(messages),
+      env,
+      encoding: "utf8",
+      timeout: 12000,
+    });
+    assert.ifError(r.error);
+    assert.equal(r.status, 0, r.stderr);
+    return {
+      out: r.stdout
+        .trim()
+        .split("\n")
+        .slice(1)
+        .map((l) => JSON.parse(l)),
+      stderr: r.stderr,
+    };
+  }
+  return { env, run, root };
+}
+
+test("invalid requests and parameters return protocol errors without stack traces", (t) => {
+  const { out } = fixture(t).run([
+    null,
+    [],
+    packet(1, "initialize"),
+    packet(2, "tools/call", { name: "other" }),
+    packet(3, "unknown"),
+  ]);
+  assert.deepEqual(
+    out.map((r) => r.error.code),
+    [-32600, -32600, -32600, -32602, -32601],
+  );
+});
+
+test("one catalog lookup across workers, structured labels, progress and metering", (t) => {
+  const { env, run } = fixture(t, "trace");
+  const items = Array(26).fill({ question: "?", text: "sample" });
+  const { out, stderr } = run([
+    packet(1, "tools/call", {
+      name: "batch_judge",
+      arguments: { items },
+      _meta: { progressToken: 0 },
+    }),
+  ]);
+  assert.deepEqual(
+    out.slice(0, 2).map((x) => x.params.progress),
+    [13, 26],
+  );
+  assert.deepEqual(
+    out[2].result.structuredContent.labels,
+    Array(26).fill("yes"),
+  );
+  assert.equal(stderr.match(/"input_tokens":19/g).length, 2);
+  assert.equal(readFileSync(env.TRACE, "utf8").match(/catalog/g).length, 1);
+});
+
+for (const [flag, pattern] of [
+  ["crash", /stopped/],
+  ["bad", /Invalid batch JSON/],
+  ["malformed", /Invalid Codex completion/],
+  ["hang", /timed out/],
+]) {
+  test("worker recovers after " + flag, (t) => {
+    const { out } = fixture(t, flag === "hang" ? "timeout" : "ok").run([
+      call(1, flag),
+      call(2, "fine"),
+    ]);
+    assert.match(out[0].result.content[0].text, pattern);
+    assert.equal(out[1].result.structuredContent.label, "yes");
+  });
+}
+test("tier mismatch fails closed and unsubscribe errors preserve valid answers", (t) => {
+  const { run } = fixture(t, "wrong");
+  assert.match(run([call(1, "ok")]).out[0].result.content[0].text, /tier/);
+  const { run: again, env } = fixture(t, "unsubscribe");
+  env.LUNA_METER = "0";
+  const { out, stderr } = again([call(1, "ok")]);
+  assert.equal(out[0].result.structuredContent.label, "yes");
+  assert.equal(stderr, "");
+});
+
+test(
+  "ping, active and queued cancellation, and following call",
+  { timeout: 10000 },
+  async (t) => {
+    const { env } = fixture(t);
+    const child = spawn(process.execPath, args, { env, cwd });
+    t.after(() => child.kill());
+    const reader = createInterface({ input: child.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const closed = once(child, "close");
+    child.stdin.write(handshake);
+    await reader.next();
+    child.stdin.write(
+      lines([call(1, "hang"), call(2, "hang"), packet(3, "ping")]),
+    );
+    assert.equal(JSON.parse((await reader.next()).value).id, 3);
+    const cancel = (requestId) =>
+      packet(undefined, "notifications/cancelled", { requestId });
+    child.stdin.end(lines([cancel(2), cancel(1), call(4, "ok")]));
+    const next = JSON.parse((await reader.next()).value);
+    assert.equal(next.id, 4);
+    assert.equal(next.result.structuredContent.label, "yes");
+    assert.equal((await closed)[0], 0);
+  },
+);
+
+test(
+  "one profile snapshot per call, next call reloads preferences",
+  { timeout: 12000 },
+  async (t) => {
+    const { env, root } = fixture(t, "trace");
+    const file = join(root, ".lev", "config.json");
+    const home = join(root, "other");
+    mkdirSync(home);
+    saveSettings({ home: root }, file);
+    const child = spawn(process.execPath, args, { env, cwd });
+    t.after(() => child.kill());
+    const closed = once(child, "close");
+    const reader = createInterface({ input: child.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const items = Array(12).fill({ question: "?", text: "x".repeat(31000) });
+    child.stdin.write(handshake);
+    await reader.next();
+    child.stdin.write(
+      lines([
+        packet(1, "tools/call", {
+          name: "batch_judge",
+          arguments: { items },
+          _meta: { progressToken: 1 },
+        }),
+        call(5, "queued"),
+      ]),
+    );
+    assert.equal(
+      JSON.parse((await reader.next()).value).method,
+      "notifications/progress",
+    );
+    saveSettings({ home }, file);
+    child.stdin.end(lines([call(2, "ok")]));
+    for await (const line of reader)
+      assert.ok(!JSON.parse(line).result?.isError);
+    assert.equal((await closed)[0], 0);
+    const trace = readFileSync(env.TRACE, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("{"))
+      .map((l) => JSON.parse(l).home);
+    assert.deepEqual(trace, [root, root, root, root, home]);
+  },
+);
+
+test("text, batch, enum and encoded size limits", () => {
+  assert.throws(() => validate({ question: "?", text: "a".repeat(32769) }));
+  assert.throws(() => validateItems({ items: Array(10001) }));
+  const items = Array.from({ length: 11 }, (_, i) => ({
+    question: "?",
+    text: "",
+    choices: Array.from({ length: 100 }, (_, j) => i + "-" + j),
+  }));
+  assert.deepEqual(
+    splitJobs(items, 500).map((j) => j.length),
+    [10, 1],
+  );
+  assert.throws(
+    () => splitJobs([{ ...items[0], text: "\0".repeat(32768) }], 1),
+    /budget/,
+  );
+  assert.equal(splitJobs(Array(500).fill(items[0]), 500).length, 1);
+});
+
+test("catalog failures are actionable and do not expose raw diagnostics", (t) => {
+  const { out } = fixture(t, "catalog-error").run([call(1, "ok")]);
+  assert.match(out[0].result.content[0].text, /codex debug models/);
+  assert.doesNotMatch(JSON.stringify(out), /private diagnostic/);
+});
+
+test("the benchmark runner validates input and completes a simulated MCP session", (t) => {
+  const { env } = fixture(t);
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "./test/mock-codex.mjs",
+      "benchmarks/run.mjs",
+      "examples/questions.json",
+      "--live",
+    ],
+    {
+      cwd,
+      env: { ...env, NODE_OPTIONS: "--import=./test/mock-codex.mjs" },
+      encoding: "utf8",
+      timeout: 12000,
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.items, 3);
+  assert.equal(report.meteredRequests, 1);
+  assert.equal(report.input, 19);
+  const incomplete = spawnSync(
+    process.execPath,
+    ["benchmarks/run.mjs", "examples/questions.json", "--live"],
+    {
+      cwd,
+      env: {
+        ...env,
+        FAKE_CODEX: "no-meter",
+        NODE_OPTIONS: "--import=./test/mock-codex.mjs",
+      },
+      encoding: "utf8",
+      timeout: 12000,
+    },
+  );
+  const partial = JSON.parse(incomplete.stdout);
+  assert.equal(partial.meteringComplete, false);
+  assert.equal(partial.input, null);
+});
+test("private upstream diagnostics and home paths never reach tool results", (t) => {
+  for (const mode of ["rpc-private", "turn-private", "out"]) {
+    const { env, root, run } = fixture(t, mode);
+    env.CODEX_HOME = root;
+    const { out } = run([call(1, "ok")]);
+    assert.equal(out[0].result.isError, true);
+    const message = out[0].result.content[0].text;
+    assert.ok(!message.includes(root));
+    assert.doesNotMatch(message, /PrivatePath|private@example/);
+  }
+});
+
+test("oversized frames recover at LF and output estimates include escaped labels", async () => {
+  const seen = [];
+  for await (const frame of frames([
+    Buffer.alloc(MAX_FRAME),
+    Buffer.from("x\n{}\n"),
+  ]))
+    seen.push(frame?.toString() ?? null);
+  assert.deepEqual(seen, [null, "{}"]);
+  assert.throws(
+    () => checkOutput(Array(1000).fill({ choices: ["\0".repeat(256), "no"] })),
+    /reply/,
+  );
+  assert.doesNotThrow(() =>
+    validate({ question: "?", text: "😀".repeat(32768) }),
+  );
+  assert.throws(() => validate({ question: "?", text: "😀".repeat(32769) }));
+});
+
+test("small document workloads use workers for every split", async () => {
+  const calls = [];
+  const pool = Array.from({ length: 10 }, (_, i) => ({
+    async run(group) {
+      calls.push(i);
+      return JSON.stringify(group.map(() => "yes"));
+    },
+  }));
+  await adaptiveBulk(
+    Array(20).fill({
+      question: "?",
+      text: "x".repeat(30720),
+      choices: ["yes", "no"],
+    }),
+    pool,
+  );
+  assert.deepEqual(calls, [0, 1, 2, 3, 4]);
+});
+
+test("initialization is mandatory and pending calls are bounded", (t) => {
+  const { env, run } = fixture(t);
+  const r = spawnSync(process.execPath, args, {
+    cwd,
+    env,
+    input: lines([
+      call(1, "ok"),
+      { ...hello, params: { protocolVersion: "x" } },
+      hello,
+      call(2, "ok"),
+    ]),
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.deepEqual(
+    r.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l).error?.code),
+    [-32002, -32602, undefined, -32002],
+  );
+  const { out } = run([
+    ...Array.from({ length: 33 }, (_, i) => call(i + 1, "hang")),
+    ...Array.from({ length: 32 }, (_, i) =>
+      packet(undefined, "notifications/cancelled", { requestId: i + 1 }),
+    ),
+  ]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].error.code, -32000);
+});
+
+test(
+  "hung unsubscribe still returns the completed answer",
+  { timeout: 6500 },
+  (t) => {
+    const { out } = fixture(t, "stall").run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes");
+  },
+);
+
+test(
+  "active cancellation aborts discovery and next lookup succeeds",
+  { timeout: 9000 },
+  async (t) => {
+    const { env } = fixture(t, "delay");
+    const child = spawn(process.execPath, args, { env, cwd });
+    t.after(() => child.kill());
+    const closed = once(child, "close");
+    const reader = createInterface({ input: child.stdout })[
+      Symbol.asyncIterator
+    ]();
+    child.stdin.write(handshake + lines([call(1, "ok")]));
+    await reader.next();
+    for (let n = 0; n < 150 && !existsSync(env.TRACE); n++) await pause(20);
+    child.stdin.end(
+      lines([
+        packet(undefined, "notifications/cancelled", { requestId: 1 }),
+        call(2, "ok"),
+      ]),
+    );
+    const reply = JSON.parse((await reader.next()).value);
+    assert.equal(reply.id, 2);
+    assert.equal(reply.result.structuredContent.label, "yes");
+    assert.equal((await closed)[0], 0);
+    assert.equal(readFileSync(env.TRACE, "utf8"), "waiting aborted");
+  },
+);
+
+test("recycling waits for worker exit and handles cleanup errors", (t) => {
+  const { env, run } = fixture(t, "lifecycle");
+  const { out, stderr } = run([call(1, "ok"), call(2, "ok")]);
+  assert.ok(out.every((r) => r.result.structuredContent.label === "yes"));
+  assert.equal(readFileSync(env.TRACE, "utf8").trim(), "start end start end");
+  assert.match(stderr, /temporary workspace/);
+  assert.doesNotMatch(stderr, /private cleanup path/);
+});
+test("cancelled queued calls immediately release IDs, slots and bytes", (t) => {
+  const cancel = (requestId) =>
+    packet(undefined, "notifications/cancelled", { requestId });
+  const ids = Array.from({ length: 31 }, (_, i) => i + 2);
+  const { run } = fixture(t);
+  const { out } = run([
+    call(1, "hang"),
+    ...ids.map((id) => call(id, "hang")),
+    ...ids.map(cancel),
+    call(2, "ok"),
+    cancel(1),
+  ]);
+  assert.deepEqual(
+    out.map((r) => [r.id, r.result?.structuredContent.label]),
+    [[2, "yes"]],
+  );
+  const big = (id) => ({
+    ...call(id, "ok"),
+    padding: "x".repeat(6 * 1024 * 1024),
+  });
+  const result = run([
+    call(1, "hang"),
+    big(2),
+    big(3),
+    cancel(2),
+    big(4),
+    cancel(3),
+    cancel(1),
+  ]);
+  assert.deepEqual(
+    result.out.map((r) => [r.id, r.result?.structuredContent.label]),
+    [[4, "yes"]],
+  );
+});
+
+test("malformed UTF-8 and unpaired surrogates are rejected before inference", (t) => {
+  const raw = Buffer.from(
+    lines([call(1, "~"), call(2, "\ud800"), call(3, "😀")]),
+  );
+  raw[raw.indexOf(126)] = 255;
+  const { out } = fixture(t).run(raw);
+  assert.equal(out[0].error.code, -32700);
+  assert.equal(out[1].result.isError, true);
+  assert.equal(out[2].result.structuredContent.label, "yes");
+  for (const override of [
+    { question: "\udc00" },
+    { choices: ["ok", "\ud800"] },
+  ])
+    assert.throws(() => validate({ question: "?", text: "ok", ...override }));
+});
+
+test("slow stdout bounds buffering and resumes without losing replies", (t) => {
+  const { env } = fixture(t);
+  const probe = String.raw`
+ import {Writable} from "node:stream";
+ let count=0,peak=0;
+ const sink=new Writable({highWaterMark:1024,write(chunk,enc,done){
+ count++;setTimeout(()=>{peak=Math.max(peak,sink.writableLength);done()},2);
+ }});
+ Object.defineProperty(process,"stdout",{value:sink});
+ await import("./src/lev.mjs");
+ sink.end(()=>console.error(JSON.stringify({count,peak})));
+ `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+    env,
+    cwd,
+    input:
+      handshake +
+      lines(Array.from({ length: 100 }, (_, i) => packet(i + 1, "tools/list"))),
+    encoding: "utf8",
+    timeout: 8000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const report = JSON.parse(r.stderr);
+  assert.equal(report.count, 101);
+  assert.ok(report.peak < 8192);
+});
+
+test("missing CLI and real authentication failures are distinguished from request IDs", (t) => {
+  for (const [mode, pattern] of [
+    ["absent", /Install @openai\/codex/],
+    ["401", /codex login/],
+    ["14012", /Codex request failed/],
+  ]) {
+    const { out } = fixture(t, mode).run([call(1, "ok")]);
+    assert.match(out[0].result.content[0].text, pattern);
+  }
+});
+
+test("launcher passes stdin EOF to its nested worker on shutdown", (t) => {
+  const { run, env } = fixture(t, "launcher");
+  assert.equal(
+    run([call(1, "ok")]).out[0].result.structuredContent.label,
+    "yes",
+  );
+  assert.equal(readFileSync(env.TRACE, "utf8"), "exited 0");
+});
+
+test("scheduler suppresses all totals when a usage field is missing", (t) => {
+  const { env } = fixture(t, "partial");
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "./test/mock-codex.mjs",
+      "benchmarks/scheduler.mjs",
+      "mixed",
+      "after",
+      "--live",
+    ],
+    { env, cwd, encoding: "utf8", timeout: 10000 },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.meteringComplete, false);
+  assert.deepEqual(
+    [report.input, report.cached, report.output],
+    [null, null, null],
+  );
+});

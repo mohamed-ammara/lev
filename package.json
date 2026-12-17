@@ -1,0 +1,28 @@
+{
+  "name": "lev-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Lev contributors",
+  "description": "Classify text with GPT-6 Luna through Codex over MCP stdio.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "assets",
+    "luna.mjs"
+  ],
+  "bin": {
+    "lev": "src/cli.mjs"
+  },
+  "scripts": {
+    "doctor": "node src/cli.mjs doctor",
+    "setup": "node src/cli.mjs setup",
+    "check:release": "node test/check-release.mjs",
+    "start": "node src/lev.mjs",
+    "test": "node --test test/lev.test.mjs test/onboarding.test.mjs test/runtime.test.mjs",
+    "benchmark": "node benchmarks/run.mjs"
+  }
+}

@@ -1,0 +1,19 @@
+# Contributing to Lev
+
+Use Node.js 22 or newer. There are no package dependencies to install. Run `npm test` and `npm run check:release` from the Git checkout before opening a pull request. The tests use fake workers and a simulated Codex app-server and do not need credentials.
+
+## Project layout
+
+- `src/cli.mjs` handles setup, diagnostics and the `lev` command.
+- `src/config.mjs` discovers profiles, resolves preferences and locates Codex.
+- `src/lev.mjs` handles stdio messages, queued judgments and cancellation.
+- `src/tools.mjs` defines the tool schemas and shared input checks.
+- `src/engine.mjs` starts and closes Codex workers.
+- `src/batch-format.mjs` builds output schemas and validates labels.
+- `src/work-queue.mjs` plans batches and preserves result order.
+- `test/` covers the protocol, schema, scheduler and worker failure handling.
+- `benchmarks/` contains an optional live evaluation runner.
+
+Keep changes focused and include a regression test for behavioral fixes. For performance claims, record the workload, model, tier, concurrency, and number of trials. Report errors alongside successful timings.
+
+Use synthetic examples in bug reports. Remove account details, credentials, absolute home paths, and private inputs from logs. Keep datasets and raw results under the ignored `local/` directory.

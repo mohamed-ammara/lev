@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import {
+  codexCommand,
+  diagnosticError,
+  profiles,
+  settings,
+  settingsPath,
+  saveSettings,
+  validate,
+} from "./config.mjs";
+import { inspectAccount } from "./engine.mjs";
+
+async function doctor(config) {
+  const [command, args] = codexCommand();
+  try {
+    const version = execFileSync(command, [...args, "--version"], {
+      encoding: "utf8",
+      timeout: 10000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    console.log("Found " + version.trim());
+  } catch (e) {
+    if (e.code === "ENOENT") throw diagnosticError(e);
+    throw Error(
+      "Could not start Codex. Check codex --version and update the CLI.",
+    );
+  }
+  console.log("Codex home    " + (config.home || "Codex default"));
+  console.log("Service tier  " + (config.tier || "Codex default"));
+  await inspectAccount(config);
+  console.log(
+    "Signed in with ChatGPT. Codex lists gpt-6-luna with low reasoning effort.",
+  );
+}
+
+async function setup() {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const iter = lines[Symbol.asyncIterator]();
+  async function ask(prompt) {
+    process.stdout.write(prompt + " ");
+    const { value, done } = await iter.next();
+    if (done) throw Error("Setup cancelled. No changes saved.");
+    return value.trim();
+  }
+  try {
+    const dirs = profiles();
+    console.log("1) Follow CODEX_HOME or the default Codex login");
+    dirs.forEach((dir, i) => console.log(i + 2 + ") " + dir));
+    const choice =
+      (await ask("Choose a number or enter an absolute Codex directory [1]")) ||
+      "1";
+    const home = /^\d+$/.test(choice) ? dirs[Number(choice) - 2] : choice;
+    if (!home && choice !== "1")
+      throw Error("Unknown profile number. Run lev setup again.");
+    const tier =
+      (await ask("Service tier (standard, priority, inherit) [standard]")) ||
+      "standard";
+    const saved = { home, tier: tier === "inherit" ? undefined : tier };
+    await doctor(
+      validate(
+        home || process.env.CODEX_HOME,
+        saved.tier || process.env.LUNA_SERVICE_TIER,
+      ),
+    );
+    if (
+      (home && process.env.CODEX_HOME && home !== process.env.CODEX_HOME) ||
+      (saved.tier &&
+        process.env.LUNA_SERVICE_TIER &&
+        saved.tier !== process.env.LUNA_SERVICE_TIER)
+    )
+      console.log(
+        "Environment variables override saved settings. Use the entry below to pin your selection in the client.",
+      );
+    const confirm = await ask("Save to " + settingsPath + "? [y/N]");
+    if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
+    saveSettings(saved);
+    const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    const entry = {
+      command: process.execPath,
+      args: [fileURLToPath(new URL("./lev.mjs", import.meta.url))],
+      env,
+    };
+    console.log(
+      "Saved. Merge this entry into your MCP client configuration and restart the client.",
+    );
+    console.log(JSON.stringify({ mcpServers: { lev: entry } }, null, 2));
+  } finally {
+    lines.close();
+  }
+}
+
+const [command, ...extra] = process.argv.slice(2);
+try {
+  if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
+  switch (command) {
+    case undefined:
+    case "serve":
+      await import("./lev.mjs");
+      break;
+    case "doctor":
+      await doctor(settings());
+      break;
+    case "setup":
+      await setup();
+      break;
+    case "--help":
+    case "-h":
+      console.log(
+        "lev [serve]    Start the stdio MCP server\nlev doctor     Check Codex, ChatGPT login and Luna Low availability\nlev setup      Select a profile and service tier, then print MCP configuration",
+      );
+      break;
+    default:
+      throw Error("Unknown command. Run lev --help.");
+  }
+} catch (e) {
+  console.error("Lev: " + e.message);
+  process.exitCode = 1;
+}

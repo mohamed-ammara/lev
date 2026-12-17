@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "lev": {
+      "command": "node",
+      "args": ["/absolute/path/to/lev/src/lev.mjs"],
+      "env": { "LUNA_SERVICE_TIER": "standard" }
+    }
+  }
+}

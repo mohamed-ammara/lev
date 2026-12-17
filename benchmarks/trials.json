@@ -1,0 +1,122 @@
+[
+  {
+    "version": "A",
+    "name": "mixed",
+    "seconds": 10.238,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6854,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "A",
+    "name": "public",
+    "seconds": 17.736,
+    "correct": 780,
+    "deadline": 0,
+    "input_tokens": 71535,
+    "cached_input_tokens": 0,
+    "output_tokens": 6138
+  },
+  {
+    "version": "B",
+    "name": "mixed",
+    "seconds": 7.297,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6570,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "B",
+    "name": "public",
+    "seconds": 16.011,
+    "correct": 790,
+    "deadline": 0,
+    "input_tokens": 71271,
+    "cached_input_tokens": 0,
+    "output_tokens": 6134
+  },
+  {
+    "version": "B",
+    "name": "mixed",
+    "seconds": 6.787,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6568,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "B",
+    "name": "public",
+    "seconds": 16.029,
+    "correct": 788,
+    "deadline": 0,
+    "input_tokens": 71273,
+    "cached_input_tokens": 1920,
+    "output_tokens": 6130
+  },
+  {
+    "version": "A",
+    "name": "mixed",
+    "seconds": 5.884,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6848,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "A",
+    "name": "public",
+    "seconds": 16.54,
+    "correct": 791,
+    "deadline": 0,
+    "input_tokens": 71547,
+    "cached_input_tokens": 1920,
+    "output_tokens": 6126
+  },
+  {
+    "version": "A",
+    "name": "mixed",
+    "seconds": 6.847,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6842,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "A",
+    "name": "public",
+    "seconds": 17.815,
+    "correct": 785,
+    "deadline": 0,
+    "input_tokens": 71543,
+    "cached_input_tokens": 0,
+    "output_tokens": 6126
+  },
+  {
+    "version": "B",
+    "name": "mixed",
+    "seconds": 6.209,
+    "correct": 100,
+    "deadline": 10,
+    "input_tokens": 6566,
+    "cached_input_tokens": 0,
+    "output_tokens": 544
+  },
+  {
+    "version": "B",
+    "name": "public",
+    "seconds": 15.372,
+    "correct": 788,
+    "deadline": 0,
+    "input_tokens": 71283,
+    "cached_input_tokens": 0,
+    "output_tokens": 6125
+  }
+]

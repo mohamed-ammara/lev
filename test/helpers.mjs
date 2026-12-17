@@ -1,0 +1,39 @@
+import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+export const cwd = fileURLToPath(new URL("../", import.meta.url));
+export const hello = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-06-18",
+    clientInfo: { name: "test", version: "1" },
+    capabilities: {},
+  },
+};
+export const handshake =
+  JSON.stringify(hello) +
+  "\n" +
+  JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) +
+  "\n";
+export function cleanEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env))
+    if (/^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_METER|NODE_OPTIONS)$/i.test(key))
+      delete env[key];
+  return env;
+}
+export function isolated(t) {
+  const home = mkdtempSync(join(tmpdir(), "lev-offline-"));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  return {
+    ...cleanEnv(),
+    USERPROFILE: home,
+    HOME: home,
+    CODEX_HOME: "",
+    LUNA_SERVICE_TIER: "",
+    NODE_OPTIONS: "",
+  };
+}

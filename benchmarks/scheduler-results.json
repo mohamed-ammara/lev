@@ -1,0 +1,128 @@
+{
+  "documents": [
+    {
+      "workload": "documents",
+      "policy": "before",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 1,
+      "seconds": 11.8384577,
+      "correct": 20,
+      "input": 97975,
+      "cached": 0,
+      "output": 155
+    },
+    {
+      "workload": "documents",
+      "policy": "after",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 5,
+      "seconds": 5.1187593,
+      "correct": 20,
+      "input": 97975,
+      "cached": 0,
+      "output": 155
+    },
+    {
+      "workload": "documents",
+      "policy": "after",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 5,
+      "seconds": 6.451772200000001,
+      "correct": 20,
+      "input": 97969,
+      "cached": 0,
+      "output": 155
+    },
+    {
+      "workload": "documents",
+      "policy": "before",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 1,
+      "seconds": 12.3947313,
+      "correct": 20,
+      "input": 97975,
+      "cached": 0,
+      "output": 155
+    },
+    {
+      "workload": "documents",
+      "policy": "before",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 1,
+      "seconds": 11.9259053,
+      "correct": 20,
+      "input": 97975,
+      "cached": 0,
+      "output": 155
+    },
+    {
+      "workload": "documents",
+      "policy": "after",
+      "sha256": "4bfc9d70a169b1c2398d2a1af724ed676e5704a4b502f824dd7695b747a4ae09",
+      "items": 20,
+      "batches": 5,
+      "workers": 5,
+      "seconds": 4.8953444,
+      "correct": 20,
+      "input": 97971,
+      "cached": 0,
+      "output": 155
+    }
+  ],
+  "edge": [
+    {
+      "balanced": false,
+      "seconds": 87.16100320000001,
+      "correct": 5001,
+      "requests": 11,
+      "tokens": 206525,
+      "output": 25542
+    },
+    {
+      "balanced": true,
+      "seconds": 53.5795883,
+      "correct": 5001,
+      "requests": 20,
+      "tokens": 212418,
+      "output": 25400
+    }
+  ],
+  "checks": {
+    "mixed": {
+      "items": 100,
+      "correct": 100,
+      "accuracy": 1,
+      "seconds": 6.2341532,
+      "itemsPerSecond": 16.040670928651547,
+      "scheduledRequests": 4,
+      "meteringComplete": true,
+      "meteredRequests": 4,
+      "input": 6572,
+      "cached": 0,
+      "output": 544
+    },
+    "public": {
+      "items": 1000,
+      "correct": 791,
+      "accuracy": 0.791,
+      "seconds": 19.179325399999996,
+      "itemsPerSecond": 52.139477231039635,
+      "scheduledRequests": 10,
+      "meteringComplete": true,
+      "meteredRequests": 10,
+      "input": 71271,
+      "cached": 0,
+      "output": 6119
+    }
+  }
+}

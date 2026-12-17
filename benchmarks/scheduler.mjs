@@ -1,0 +1,94 @@
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  adaptiveBulk,
+  bulk,
+  planBatch,
+  splitJobs,
+} from "../src/work-queue.mjs";
+import { workers, close } from "../src/engine.mjs";
+import { settings } from "../src/config.mjs";
+import { validateItems } from "../src/tools.mjs";
+
+const [workload, policy, flag, ...extra] = process.argv.slice(2);
+if (
+  !["documents", "edge", "mixed"].includes(workload) ||
+  !["before", "after"].includes(policy) ||
+  (flag && flag !== "--live") ||
+  extra.length
+)
+  throw Error(
+    "Usage: node benchmarks/scheduler.mjs documents|edge|mixed before|after [--live]",
+  );
+const mixed = JSON.parse(
+  readFileSync(new URL("./mixed.json", import.meta.url)),
+);
+const rows =
+  workload === "documents"
+    ? Array.from({ length: 20 }, (_, i) => {
+        const expected = i % 2 ? "failed" : "passed";
+        const record = "Report " + i + " final result: " + expected + ".";
+        return {
+          text: record.padEnd(30720, ". stable telemetry values "),
+          question: "What was the final result?",
+          choices: ["passed", "failed"],
+          expected,
+        };
+      })
+    : workload === "edge"
+      ? Array.from({ length: 5001 }, (_, i) => mixed[i % 100])
+      : mixed;
+const items = validateItems({
+  items: rows.map(({ expected, ...item }) => item),
+});
+const legacy = policy === "before" && workload === "edge";
+const { count, batchSize } = planBatch(items.length);
+const jobs = splitJobs(items, legacy ? 500 : batchSize, !legacy);
+const pool = policy === "before" ? workers.slice(0, count) : workers;
+const summary = {
+  workload,
+  policy,
+  sha256: createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
+  items: items.length,
+  batches: jobs.length,
+  workers: Math.min(pool.length, jobs.length),
+};
+if (!flag) {
+  console.log(JSON.stringify(summary));
+  process.exit(0);
+}
+const records = [];
+const options = {
+  config: { ...settings(), tier: "standard" },
+  record: (r) => records.push(r),
+};
+try {
+  const start = performance.now();
+  const labels = await (legacy
+    ? bulk(items, pool, { ...options, batchSize: 500 })
+    : adaptiveBulk(items, pool, options));
+  const seconds = (performance.now() - start) / 1000;
+  const meteredRequests = records.filter((r) =>
+    ["inputTokens", "cachedInputTokens", "outputTokens"].every((k) =>
+      Number.isSafeInteger(r.usage?.[k]),
+    ),
+  ).length;
+  const meteringComplete =
+    records.length === jobs.length && meteredRequests === jobs.length;
+  const sum = (k) =>
+    meteringComplete ? records.reduce((n, r) => n + r.usage[k], 0) : null;
+  console.log(
+    JSON.stringify({
+      ...summary,
+      meteredRequests,
+      meteringComplete,
+      seconds,
+      correct: labels.filter((l, i) => l === rows[i].expected).length,
+      input: sum("inputTokens"),
+      cached: sum("cachedInputTokens"),
+      output: sum("outputTokens"),
+    }),
+  );
+} finally {
+  close();
+}

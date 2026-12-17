@@ -1,0 +1,29 @@
+{
+  "sources": {
+    "ag_news_test.parquet": "71de87ec66bc5737752a2502204dfa6d7fe9856ade3ea444dc6317789a4f13fb",
+    "ag_news_train.parquet": "fc508d6d9868594e3da960a8cfeb63ab5a4746598b93428c224397080c1f52ee",
+    "banking77_test.parquet": "9575f636fdeae0c94a0f3f2d926ca8f9a2833b998cf94108936dfd5d72322bf9",
+    "banking77_train.parquet": "482d07d5f8027debcaca8fb3b8fa9da9d81a01318bba746eb36e5bb4fcd785af",
+    "emotion_test.parquet": "6f8407fa1ca9c310f55781f082ed73812f6551e8dda2c61973123a121869245b",
+    "emotion_train.parquet": "10817f0f2ea42358bc62f69a09dfb8bd71701727df6d5a387bea742f3ea06417",
+    "emotion_validation.parquet": "c70f0e660b5ebd1ea9a37d2a851f516f08a6d6477cdfc11be204e22a2f1102fd",
+    "options.json": "75a4eb2085310f93083fe6d34ff1d23976bb1ee4cb7f99261881eceef7b34aad",
+    "predictions.jsonl": "9b1119ec5df56a54978c8134d9747a6588c3d4dc646cbab72653b3945af7d976",
+    "split_indices.json": "5457cb96917607b1d56bd3998b1f2b816671c6bc64e2b3fa5885eb3bcbc4d86f",
+    "sst2_train.parquet": "c7921283b75a42e685f50edecb96798607ea0fcbfd0739ee8975f22c12d55f09",
+    "sst2_validation.parquet": "fb00fe008f6828f86ba2beda8415a4cf5da0c884f21c5f238c87131b5aa19529"
+  },
+  "workloads": {
+    "public.json": "998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000",
+    "mixed.json": "a5e45819ee497ea78ea227c605f7e3afa9e32024eec35514ceb5bdcbb52994f1"
+  },
+  "baselineA": {
+    "batch-format.mjs": "7cd6902a5c93eb3d879b850c24e3de487b9cf5fc8ab74345becae3eb6abc9009",
+    "cli.mjs": "578e30c24777b73a99ceeabf197306481a6b236e16b9b8c93239ccd610cda669",
+    "config.mjs": "ce74e63859c78df640d2fa1d2f0ad043f5c0cde60dacea0f5313bc96aabdb86f",
+    "engine.mjs": "b693a61ef671fa392fec0e46190c6881538bb7d07c1c3516ec97eea8b1dceb42",
+    "lev.mjs": "2e3390e18b3f4cdb71a9645e88de2d8ebb93be8587821f6323ad0eae31fee28a",
+    "work-queue.mjs": "7a58ddee29f658f72613e062fabca66d9c14a1d113b051739dbb623dbbdd80a0"
+  },
+  "preRevisionGitTree": "ad63991a4f02289bc9e87b32290dc09a943cec3e"
+}
