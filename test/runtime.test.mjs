@@ -1,4 +1,4 @@
-import { cwd, handshake, cleanEnv, hello } from "./helpers.mjs";
+import { cwd, handshake, mockDesktop, cleanEnv, hello } from "./helpers.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -26,6 +26,7 @@ const lines = (messages) =>
 function fixture(t, mode = "ok") {
   const root = mkdtempSync(join(tmpdir(), "lev-probe-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  mockDesktop(root);
   const env = {
     ...cleanEnv(),
     NODE_OPTIONS: "",
@@ -215,7 +216,7 @@ test("text, batch, enum and encoded size limits", () => {
 
 test("catalog failures are actionable and do not expose raw diagnostics", (t) => {
   const { out } = fixture(t, "catalog-error").run([call(1, "ok")]);
-  assert.match(out[0].result.content[0].text, /codex debug models/);
+  assert.match(out[0].result.content[0].text, /bundled model catalog/);
   assert.doesNotMatch(JSON.stringify(out), /private diagnostic/);
 });
 
@@ -354,33 +355,64 @@ test(
   },
 );
 
+for (const mode of process.platform === "win32"
+  ? ["delay", "desktop-delay"]
+  : ["delay"])
+  test(
+    "cancellation aborts discovery and retry succeeds: " + mode,
+    { timeout: 9000 },
+    async (t) => {
+      const { env } = fixture(t, mode);
+      const child = spawn(process.execPath, args, { env, cwd });
+      t.after(() => child.kill());
+      const closed = once(child, "close");
+      const reader = createInterface({ input: child.stdout })[
+        Symbol.asyncIterator
+      ]();
+      child.stdin.write(handshake + lines([call(1, "ok")]));
+      await reader.next();
+      for (let n = 0; n < 150 && !existsSync(env.TRACE); n++) await pause(20);
+      child.stdin.end(
+        lines([
+          packet(undefined, "notifications/cancelled", { requestId: 1 }),
+          call(2, "ok"),
+        ]),
+      );
+      const reply = JSON.parse((await reader.next()).value);
+      assert.equal(reply.id, 2);
+      assert.equal(reply.result.structuredContent.label, "yes");
+      assert.equal((await closed)[0], 0);
+      assert.equal(readFileSync(env.TRACE, "utf8"), "waiting aborted");
+    },
+  );
+
 test(
-  "active cancellation aborts discovery and next lookup succeeds",
-  { timeout: 9000 },
-  async (t) => {
-    const { env } = fixture(t, "delay");
-    const child = spawn(process.execPath, args, { env, cwd });
-    t.after(() => child.kill());
-    const closed = once(child, "close");
-    const reader = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    child.stdin.write(handshake + lines([call(1, "ok")]));
-    await reader.next();
-    for (let n = 0; n < 150 && !existsSync(env.TRACE); n++) await pause(20);
-    child.stdin.end(
-      lines([
-        packet(undefined, "notifications/cancelled", { requestId: 1 }),
-        call(2, "ok"),
-      ]),
+  "failed Desktop discovery is private and retried",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const { out, stderr } = fixture(t, "retry").run([
+      call(1, "ok"),
+      call(2, "ok"),
+    ]);
+    assert.match(
+      out[0].result.content[0].text,
+      /could not check Codex Desktop/,
     );
-    const reply = JSON.parse((await reader.next()).value);
-    assert.equal(reply.id, 2);
-    assert.equal(reply.result.structuredContent.label, "yes");
-    assert.equal((await closed)[0], 0);
-    assert.equal(readFileSync(env.TRACE, "utf8"), "waiting aborted");
+    assert.doesNotMatch(
+      stderr + JSON.stringify(out),
+      /private discovery failure/,
+    );
+    assert.equal(out[1].result.structuredContent.label, "yes");
   },
 );
+
+test("pinned profiles receive CLI login guidance without paths", (t) => {
+  const { env, root, run } = fixture(t, "out");
+  env.CODEX_HOME = root;
+  const message = run([call(1, "ok")]).out[0].result.content[0].text;
+  assert.match(message, /codex login/);
+  assert.doesNotMatch(message, /Desktop|lev-probe-/);
+});
 
 test("recycling waits for worker exit and handles cleanup errors", (t) => {
   const { env, run } = fixture(t, "lifecycle");
@@ -512,12 +544,16 @@ test("scheduler suppresses all totals when a usage field is missing", (t) => {
 });
 
 const orderedItems = Array.from({ length: 276 }, (_, i) => ({
-  question: "?", text: "sample", choices: [String(i), "other"],
+  question: "?",
+  text: "sample",
+  choices: [String(i), "other"],
 }));
 const orderedBatch = (id, flag, progress = false) =>
   packet(id, "tools/call", {
     name: "batch_judge",
-    arguments: { items: [{ ...orderedItems[0], text: flag }, ...orderedItems.slice(1)] },
+    arguments: {
+      items: [{ ...orderedItems[0], text: flag }, ...orderedItems.slice(1)],
+    },
     _meta: progress ? { progressToken: id } : undefined,
   });
 
@@ -530,52 +566,95 @@ test("elevated pool drains a failed batch and recovers in order", (t) => {
     orderedBatch(2, "crash"),
     orderedBatch(3, "ok"),
   ]);
-  const tool = out[0].result.tools.find(x => x.name === "batch_judge");
+  const tool = out[0].result.tools.find((x) => x.name === "batch_judge");
   assert.match(tool.description, /Worker limit: 50\./);
   assert.match(out[1].result.content[0].text, /stopped/);
-  assert.deepEqual(out[2].result.structuredContent.labels, orderedItems.map(x => x.choices[0]));
+  assert.deepEqual(
+    out[2].result.structuredContent.labels,
+    orderedItems.map((x) => x.choices[0]),
+  );
   assert.equal(readFileSync(env.TRACE, "utf8").match(/catalog/g).length, 1);
-  assert.deepEqual(readdirSync(root).filter(name => name.startsWith("lev-")), []);
+  if (process.platform === "win32")
+    assert.equal(readFileSync(env.TRACE, "utf8").match(/desktop/g).length, 1);
+  assert.deepEqual(
+    readdirSync(root).filter((name) => name.startsWith("lev-")),
+    [],
+  );
 });
 
-test("cancel after progress and reuse an elevated pool", { timeout: 20000 }, async (t) => {
-  const { env } = fixture(t);
-  env.LUNA_MAX_WORKERS = "12";
-  const child = spawn(process.execPath, args, { env, cwd });
-  t.after(() => child.kill());
-  const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const closed = once(child, "close");
-  child.stdin.write(handshake + lines([orderedBatch(1, "hang", true)]));
-  await reader.next();
-  assert.equal(JSON.parse((await reader.next()).value).method, "notifications/progress");
-  child.stdin.end(lines([
-    packet(undefined, "notifications/cancelled", { requestId: 1 }),
-    orderedBatch(2, "ok"),
-  ]));
-  const replies = [];
-  for await (const line of reader) {
-    const message = JSON.parse(line);
-    if (message.id !== undefined) replies.push(message);
-  }
-  assert.equal((await closed)[0], 0);
-  assert.deepEqual(replies.map(r => r.id), [2]);
-  assert.deepEqual(replies[0].result.structuredContent.labels, orderedItems.map(x => x.choices[0]));
-});
+test(
+  "cancel after progress and reuse an elevated pool",
+  { timeout: 20000 },
+  async (t) => {
+    const { env } = fixture(t);
+    env.LUNA_MAX_WORKERS = "12";
+    const child = spawn(process.execPath, args, { env, cwd });
+    t.after(() => child.kill());
+    const reader = createInterface({ input: child.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const closed = once(child, "close");
+    child.stdin.write(handshake + lines([orderedBatch(1, "hang", true)]));
+    await reader.next();
+    assert.equal(
+      JSON.parse((await reader.next()).value).method,
+      "notifications/progress",
+    );
+    child.stdin.end(
+      lines([
+        packet(undefined, "notifications/cancelled", { requestId: 1 }),
+        orderedBatch(2, "ok"),
+      ]),
+    );
+    const replies = [];
+    for await (const line of reader) {
+      const message = JSON.parse(line);
+      if (message.id !== undefined) replies.push(message);
+    }
+    assert.equal((await closed)[0], 0);
+    assert.deepEqual(
+      replies.map((r) => r.id),
+      [2],
+    );
+    assert.deepEqual(
+      replies[0].result.structuredContent.labels,
+      orderedItems.map((x) => x.choices[0]),
+    );
+  },
+);
 
 test("benchmark gives one worker time for all twenty waves", (t) => {
   const { env, root } = fixture(t, "benchmark-timeout");
   env.NODE_OPTIONS = "--import=./test/mock-codex.mjs";
   env.LUNA_MAX_WORKERS = "1";
   const file = join(root, "rows.json");
-  writeFileSync(file, JSON.stringify(Array(10000).fill({ question: "?", text: "ok", expected: "yes" })));
-  const result = spawnSync(process.execPath, ["benchmarks/run.mjs", file, "--live"], {
-    cwd, env, encoding: "utf8", timeout: 20000,
-  });
+  writeFileSync(
+    file,
+    JSON.stringify(
+      Array(10000).fill({ question: "?", text: "ok", expected: "yes" }),
+    ),
+  );
+  const result = spawnSync(
+    process.execPath,
+    ["benchmarks/run.mjs", file, "--live"],
+    {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 20000,
+    },
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(env.TRACE, "utf8"), "6200000");
   const report = JSON.parse(result.stdout);
   assert.deepEqual(
-    [report.workerLimit, report.workers, report.scheduledRequests, report.correct, report.meteringComplete],
+    [
+      report.workerLimit,
+      report.workers,
+      report.scheduledRequests,
+      report.correct,
+      report.meteringComplete,
+    ],
     [1, 1, 20, 10000, true],
   );
 });

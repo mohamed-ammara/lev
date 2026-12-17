@@ -29,9 +29,8 @@ function environment(home) {
 
 // Workers share the in-flight lookup. Never edit the user's installed catalog.
 let catalog;
-async function lookup(home, signal) {
+async function lookup([command, prefix], home, signal) {
   signal?.throwIfAborted();
-  const [command, prefix] = codexCommand();
   const key = JSON.stringify([command, prefix, home]);
   if (catalog?.key !== key) {
     const pending = new Promise((resolve, reject) => {
@@ -80,7 +79,7 @@ async function lookup(home, signal) {
     if (entry === catalog) catalog = undefined;
     if (e.code === "ENOENT") throw e;
     throw Error(
-      "Cannot load the bundled model catalog. Update Codex and check codex debug models --bundled.",
+      "Cannot load the bundled model catalog. Update the Codex installation and rerun lev doctor.",
     );
   }
 }
@@ -100,8 +99,7 @@ function upstream(message) {
     return loginError();
   return Error("Codex request failed. Check access and run lev doctor.");
 }
-function start(onClose, { home, tier }, override) {
-  const [command, prefix] = codexCommand();
+function start([command, prefix], onClose, { home, tier }, override) {
   const dir = mkdtempSync(join(tmpdir(), "lev-"));
   const env = environment(home);
   const args = ["app-server", "--listen", "stdio://"];
@@ -387,8 +385,9 @@ function start(onClose, { home, tier }, override) {
 }
 export async function inspectAccount(config) {
   try {
-    await lookup(config.home);
-    await start(() => {}, config).inspect();
+    const command = await codexCommand();
+    await lookup(command, config.home);
+    await start(command, () => {}, config).inspect();
   } catch (e) {
     throw diagnosticError(e, config.home);
   }
@@ -416,9 +415,10 @@ export function createWorker() {
       try {
         if (!worker) {
           await closing;
-          const override = await lookup(config.home, signal);
+          const command = await codexCommand(signal);
+          const override = await lookup(command, config.home, signal);
           signal?.throwIfAborted();
-          worker = start(reset, config, override);
+          worker = start(command, reset, config, override);
         }
         return await worker.run(input, meter);
       } catch (e) {

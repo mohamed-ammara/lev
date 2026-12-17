@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 - 2026-12-17
+
+- On Windows, Lev can use the CLI bundled with Codex Desktop when no standalone CLI is available on PATH.
+- Select the newest healthy Store-signed Codex package, cancel pending lookups promptly and rediscover the CLI if an update removes it.
+- Improve setup and sign-in instructions for Desktop, standalone CLI and custom Codex profiles.
+- Add regression tests for package selection, cancellation, recovery and diagnostic privacy.
+
 ## 1.1.0 - 2026-12-17
 
 - Configure 1–50 Codex workers with `LUNA_MAX_WORKERS` or use a preset. The default remains 10.

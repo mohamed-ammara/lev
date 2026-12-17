@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
 import fs from "node:fs";
 import { appendFileSync, readFileSync } from "node:fs";
 import cp from "node:child_process";
@@ -166,6 +168,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
 } else {
   const spawn = cp.spawn;
+  // Exercise the package fallback even on machines with a standalone CLI.
+  if (process.platform === "win32")
+    process.env.PATH = process.env.SystemRoot + "\\System32";
   if (mode === "benchmark-timeout") {
     const original = cp.spawnSync;
     cp.spawnSync = (file, args, options) => {
@@ -178,7 +183,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     fs.rm = (dir, opts, cb) =>
       remove(dir, opts, () => cb(Error("private cleanup path")));
   }
-  cp.execFileSync = (_, args) => {
+  function verifyCommand(command) {
+    if (process.platform === "win32")
+      assert.equal(
+        command,
+        join(process.env.USERPROFILE, "app", "resources", "codex.exe"),
+      );
+  }
+  cp.execFileSync = (command, args) => {
+    verifyCommand(command);
+    if (mode === "broken-version") throw Error("private version failure");
     if (mode === "absent")
       throw Object.assign(Error("missing"), { code: "ENOENT" });
     return args.includes("--version") ? "codex-cli test" : '{"models":[]}';
@@ -188,10 +202,48 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     globalThis.setTimeout = (fn, ms, ...args) =>
       original(fn, ms === 90000 ? 500 : ms, ...args);
   }
-  cp.execFile = (_, args, opts, cb) => {
+  cp.execFile = (command, args, opts, cb) => {
+    const desktop = command.endsWith("powershell.exe");
+    if (desktop) {
+      assert.equal(
+        command,
+        join(
+          process.env.SystemRoot,
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        ),
+      );
+      assert.deepEqual(args.slice(0, -1), [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-InputFormat",
+        "None",
+        "-Command",
+      ]);
+      assert.match(args.at(-1), /OpenAI\.Codex_2p2nqsd0c76g0/);
+      assert.equal(opts.timeout, 10000);
+      assert.equal(opts.killSignal, "SIGKILL");
+      if (mode === "retry" && !globalThis.failedLookup) {
+        globalThis.failedLookup = true;
+        return cb(Error("private discovery failure"));
+      }
+    } else verifyCommand(command);
+    if (desktop && mode !== "desktop-delay") {
+      if (mode === "absent") return cb(null, "");
+      if (mode === "discovery-error")
+        return cb(Error("private discovery failure"));
+      if (mode === "trace") appendFileSync(process.env.TRACE, "desktop\n");
+      return cb(null, process.env.USERPROFILE + "\r\n");
+    }
     if (mode === "absent")
       return cb(Object.assign(Error("missing"), { code: "ENOENT" }));
-    if (mode === "delay" && !globalThis.delayed) {
+    if (
+      (mode === "delay" || (desktop && mode === "desktop-delay")) &&
+      !globalThis.delayed
+    ) {
       globalThis.delayed = true;
       appendFileSync(process.env.TRACE, "waiting");
       const timer = setTimeout(() => cb(Error("lookup timeout")), 6000);
@@ -206,6 +258,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
       return;
     }
+    if (desktop) return cb(null, process.env.USERPROFILE + "\r\n");
     if (mode === "catalog-error") return cb(Error("private diagnostic"));
     if (mode === "trace") appendFileSync(process.env.TRACE, "catalog\n");
     cb(
@@ -215,7 +268,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }),
     );
   };
-  cp.spawn = (_, args, opts) => {
+  cp.spawn = (command, args, opts) => {
+    verifyCommand(command);
     if (mode === "lifecycle") appendFileSync(process.env.TRACE, "start ");
     const child = spawn(
       process.execPath,

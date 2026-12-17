@@ -15,7 +15,7 @@ import { inspectAccount } from "./engine.mjs";
 import { workerLimit } from "./work-queue.mjs";
 
 async function doctor(config, limit) {
-  const [command, args] = codexCommand();
+  const [command, args, source] = await codexCommand();
   try {
     const version = execFileSync(command, [...args, "--version"], {
       encoding: "utf8",
@@ -23,11 +23,15 @@ async function doctor(config, limit) {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    console.log("Found " + version.trim());
+    console.log(
+      "Found " + version.trim() + (source ? " (" + source + ")" : ""),
+    );
   } catch (e) {
     if (e.code === "ENOENT") throw diagnosticError(e);
     throw Error(
-      "Could not start Codex. Check codex --version and update the CLI.",
+      source === "Desktop"
+        ? "Could not start bundled Codex. Update Codex Desktop or install @openai/codex on PATH."
+        : "Could not start Codex. Check codex --version and update the CLI.",
     );
   }
   console.log("Codex home    " + (config.home || "Codex default"));

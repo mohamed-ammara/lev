@@ -1,7 +1,7 @@
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join, isAbsolute, resolve, delimiter } from "node:path";
 import {
-  existsSync,
   readFileSync,
   readdirSync,
   statSync,
@@ -88,36 +88,134 @@ export function saveSettings({ home, tier }, file = settingsPath) {
     rmSync(temp, { force: true });
   }
 }
-export function codexCommand() {
-  // Windows npm installs use a .cmd shim. Launch its JS entry without a shell.
-  if (process.platform === "win32") {
-    for (const part of (process.env.PATH || "").split(delimiter)) {
-      const dir = part.trim().replace(/^"(.*)"$/, "$1");
-      if (!isAbsolute(dir)) continue;
-      const exe = join(dir, "codex.exe");
-      if (existsSync(exe)) return [exe, []];
-      const js = join(
-        dir,
-        "node_modules",
-        "@openai",
-        "codex",
-        "bin",
-        "codex.js",
-      );
-      if (existsSync(js)) return [process.execPath, [js]];
-    }
-  }
-  return ["codex", []];
+// Only trust the registered Store package. Its versioned directory can change.
+export const desktopQuery = [
+  "$ErrorActionPreference = 'Stop'",
+  "try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}",
+  "$env:PSModulePath = $PSHOME + '\\Modules'",
+  "Get-AppxPackage -Name OpenAI.Codex | Where-Object { " +
+    "$_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and " +
+    "$_.Status -eq 'Ok' -and !$_.IsDevelopmentMode -and " +
+    "$_.SignatureKind -eq 'Store' -and $_.InstallLocation " +
+    "} | Sort-Object { [version]$_.Version } -Descending | " +
+    "Select-Object -First 1 -ExpandProperty InstallLocation",
+].join("; ");
+
+function localPath(path) {
+  if (!path || /[\r\n\0]/.test(path)) return false;
+  return process.platform === "win32"
+    ? /^[a-z]:[\\/]/i.test(path)
+    : isAbsolute(path);
 }
+
+export const discoveryFailed =
+  "Windows could not check Codex Desktop. Retry lev doctor or install @openai/codex on PATH.";
+
+function desktopLocation(signal) {
+  const root = process.env.SystemRoot;
+  if (!localPath(root)) return;
+  const powershell = join(
+    root,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  return new Promise((resolve, reject) => {
+    execFile(
+      powershell,
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-InputFormat",
+        "None",
+        "-Command",
+        desktopQuery,
+      ],
+      {
+        windowsHide: true,
+        timeout: 10000,
+        maxBuffer: 8192,
+        encoding: "utf8",
+        signal,
+        killSignal: "SIGKILL",
+      },
+      (error, stdout) => {
+        if (signal?.aborted) return reject(signal.reason);
+        if (error) return reject(Error(discoveryFailed));
+        resolve(stdout.trim());
+      },
+    );
+  });
+}
+
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    // Inaccessible or missing PATH entries cannot supply an executable.
+    return false;
+  }
+}
+
+export async function windowsCodex(path, locate = desktopLocation) {
+  for (const part of path.split(delimiter)) {
+    const dir = part.trim().replace(/^"(.*)"$/, "$1");
+    if (!localPath(dir)) continue;
+    const exe = join(dir, "codex.exe");
+    if (isFile(exe)) return [exe, []];
+    // Windows npm installs use a .cmd shim. Launch the JS entry directly.
+    const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
+    if (isFile(js)) return [process.execPath, [js]];
+  }
+  const location = await locate();
+  if (localPath(location)) {
+    const bundled = join(location, "app", "resources", "codex.exe");
+    if (isFile(bundled)) return [bundled, [], "Desktop"];
+  }
+  throw Error(missingCLI);
+}
+
+// Lev serializes MCP calls. All workers in one call share its abort signal.
+let discovery, cachedCommand;
+export function codexCommand(signal) {
+  signal?.throwIfAborted();
+  if (process.platform !== "win32") return ["codex", []];
+  if (
+    cachedCommand &&
+    (cachedCommand[2] !== "Desktop" || isFile(cachedCommand[0]))
+  )
+    return cachedCommand;
+  discovery ??= windowsCodex(process.env.PATH || "", () =>
+    desktopLocation(signal),
+  )
+    .then((command) => {
+      signal?.throwIfAborted();
+      cachedCommand = command;
+      return command;
+    })
+    .finally(() => {
+      discovery = undefined;
+    });
+  return discovery;
+}
+
 export function loginError(home) {
   return Error(
-    "ChatGPT sign-in required. Run codex login and choose ChatGPT" +
+    "ChatGPT sign-in required. " +
+      (process.platform === "win32" && !home
+        ? "Sign in to Codex Desktop or run "
+        : "Run ") +
+      "codex login and choose ChatGPT" +
       (home ? " with CODEX_HOME set to " + home : "") +
       ". Then restart Lev and run lev doctor.",
   );
 }
 export const missingCLI =
-  "Codex CLI not found. Install @openai/codex and make codex available on PATH, then run lev doctor.";
+  "Codex CLI not found. Install @openai/codex on PATH" +
+  (process.platform === "win32" ? " or install/update Codex Desktop" : "") +
+  ", then run lev doctor.";
 export function diagnosticError(e, home) {
   if (e.code === "ENOENT") return Error(missingCLI);
   if (

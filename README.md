@@ -13,10 +13,11 @@ Copy this into Codex, Claude Code, Cursor, or another assistant that can run com
 ```text
 Install Lev from https://github.com/mohamed-ammara/lev in this app.
 Follow the repository's INSTALL.md using my usual Codex login.
+On Windows, check for Codex Desktop before installing a separate CLI.
 Verify both tools and tell me if I need to restart.
 ```
 
-You'll need a ChatGPT account with access to Luna in Codex. If you need to sign in, do it in Codex. Never paste passwords or tokens into chat.
+On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.openai.com/codex/app/windows/) (the `OpenAI.Codex` package, shown as ChatGPT in Start). You'll need a ChatGPT account with access to Luna in Codex. If you need to sign in, do it in Codex. Never paste passwords or tokens into chat.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
@@ -140,21 +141,36 @@ The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) repo
 
 ## Manual setup
 
-1. Install Node.js 22 or newer and the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` and choose ChatGPT if you aren't already signed in. You'll need an account with access to `gpt-6-luna`.
+1. Install Node.js 22 or newer and either [Codex Desktop for Windows](https://developers.openai.com/codex/app/windows/) or the [Codex CLI](https://developers.openai.com/codex/cli/). Sign in to Codex in the app or run `codex login` and choose ChatGPT. You'll need an account with access to `gpt-6-luna`.
 2. From the downloaded project directory, run `npm run setup`. Press Enter to follow your usual Codex login and Enter again for standard service. Type `y` to save after the checks pass.
-3. Merge the printed entry into your MCP client configuration and restart the client. Keep the project directory in place because the entry uses absolute paths.
+3. Use the printed settings to [configure your MCP client](#manual-configuration) and restart it. Keep the project directory in place because the entry uses absolute paths.
 
 Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model listing. This check sends no judgment and cannot guarantee a live request will succeed. For a shell shortcut, optionally run `npm link` from the checkout to make `lev setup`, `lev doctor` and `lev serve` available.
 
+### Windows Desktop detection
+
+Lev checks for a standalone Codex executable or npm installation on `PATH` first. If neither is present, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
+
+Lev checks the cached Desktop path before starting a worker and repeats discovery if the file disappears. Restart Lev if an update interrupts a request. If Windows blocks package discovery or the app lacks a compatible CLI, install the standalone CLI. On macOS and Linux, Lev still requires `codex` on `PATH`.
+
 ### Choosing a Codex account
 
-Lev uses your own Codex login. Setup lists candidate directories such as `~/.codex`, `~/.codex2` and `~/.codex-work`. Pick one or type an absolute directory to pin a profile. Only the selected profile is checked. If it needs a login, set `CODEX_HOME` to that directory in your shell, run `codex login` with ChatGPT, then rerun setup. API-key-only logins are unsupported.
+Lev uses your own Codex login. Setup lists candidate directories such as `~/.codex`, `~/.codex2` and `~/.codex-work`. Pick one or type an absolute directory to pin a profile. Only the selected profile is checked. Desktop detection leaves profile selection unchanged. For the default profile, sign in to Codex Desktop on Windows. For a custom profile that needs a login, set `CODEX_HOME` to that directory in your shell, run `codex login` with ChatGPT, then rerun setup. API-key-only logins are unsupported.
 
 Setup saves only explicit profile and tier choices to `~/.lev/config.json`. It leaves sign-in and client configuration to you. **Environment variables take precedence over saved preferences**, followed by Codex defaults. A client may inherit different variables from your shell. If you change profiles, replace any pinned values in the client's entry and restart it. Choose option 1 and tier `inherit` to clear saved overrides.
 
 ### Manual configuration
 
-You can skip setup and use this example with the absolute path to your checkout. On Windows, a path like `C:/projects/lev/src/lev.mjs` works.
+For **Codex Desktop**, use the app's MCP settings or add the following table to the active [Codex configuration](https://developers.openai.com/codex/mcp/) (normally `~/.codex/config.toml`). Replace both paths with your own. If setup printed a profile or tier, use the same environment settings here.
+
+```toml
+[mcp_servers.lev]
+command = "C:/Program Files/nodejs/node.exe"
+args = ["C:/projects/lev/src/lev.mjs"]
+env = { LUNA_SERVICE_TIER = "standard" }
+```
+
+For **clients that use JSON** with `mcpServers`, merge the entry from setup or adapt this example.
 
 ```json
 {
@@ -168,7 +184,7 @@ You can skip setup and use this example with the absolute path to your checkout.
 }
 ```
 
-Restart the client and check that it discovers `judge` and `batch_judge`. The client needs `codex` on PATH and either an absolute Node.js executable path or `node` on PATH. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers `judge` and `batch_judge`. The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -238,8 +254,8 @@ The original `luna.mjs` entry point remains available for existing configuration
 
 ## Troubleshooting
 
-- If the client cannot launch Codex, check its PATH and run `npm run doctor`. On Windows use a native executable or the standard npm installation. Some wrapper scripts may be unsupported.
-- If the catalog check fails, update Codex and check `codex debug models --bundled`. If Luna is missing, check your sign-in and account access.
+- If the client cannot launch Codex, run `npm run doctor` with the same environment. On Windows, check [Desktop detection](#windows-desktop-detection) or use the standalone CLI. On macOS and Linux, check that the client can find `codex` on PATH.
+- If the catalog check fails, update Codex Desktop or the standalone CLI, restart Lev and rerun doctor. With a standalone CLI, you can also check `codex debug models --bundled`. If Luna is missing, check your sign-in and account access.
 - If you move the checkout or Node executable, rerun setup to generate new paths.
 
 ## Release and license

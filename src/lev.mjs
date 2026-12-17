@@ -1,6 +1,6 @@
 import { adaptiveBulk, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
-import { settings, missingCLI } from "./config.mjs";
+import { settings, missingCLI, discoveryFailed } from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
@@ -48,14 +48,17 @@ let queue = Promise.resolve(),
   phase = "new";
 
 // Only these fixed messages can cross the worker/client boundary.
-function publicError(e) {
+function publicError(e, home) {
   const message = e?.message;
   if (typeof message !== "string") return "Judgment failed. Run lev doctor.";
   if (message.startsWith("ChatGPT sign-in required."))
-    return "ChatGPT sign-in required. Run codex login for the selected profile, then lev doctor.";
+    return process.platform === "win32" && !home
+      ? "ChatGPT sign-in required. Sign in to Codex Desktop or run codex login, then lev doctor."
+      : "ChatGPT sign-in required. Run codex login for the selected profile, then lev doctor.";
   if (
     [
       missingCLI,
+      discoveryFailed,
       "Luna timed out",
       "Invalid batch JSON",
       "Invalid batch answer count",
@@ -64,7 +67,7 @@ function publicError(e) {
       "Requested Luna unavailable",
       "Codex stopped. Check the CLI version and login.",
       "Codex request failed. Check access and run lev doctor.",
-      "Cannot load the bundled model catalog. Update Codex and check codex debug models --bundled.",
+      "Cannot load the bundled model catalog. Update the Codex installation and rerun lev doctor.",
     ].includes(message)
   )
     return message;
@@ -152,7 +155,7 @@ async function runQueue() {
           },
         });
     } catch (e) {
-      if (!signal.aborted) await failure(id, publicError(e));
+      if (!signal.aborted) await failure(id, publicError(e, config.home));
     } finally {
       signal.removeEventListener("abort", close);
       release(active);

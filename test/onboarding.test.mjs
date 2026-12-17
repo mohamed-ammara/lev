@@ -1,4 +1,4 @@
-import { cwd, handshake, cleanEnv } from "./helpers.mjs";
+import { cwd, handshake, mockDesktop, cleanEnv } from "./helpers.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,13 +10,20 @@ import {
   existsSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
-import { profiles, settings, saveSettings } from "../src/config.mjs";
+import {
+  desktopQuery,
+  profiles,
+  settings,
+  saveSettings,
+  windowsCodex,
+} from "../src/config.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "lev-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  mockDesktop(root);
   const file = join(root, ".lev", "config.json");
   const home = join(root, ".codex2");
   mkdirSync(home);
@@ -48,6 +55,191 @@ function fixture(t) {
   return { root, home, file, run };
 }
 
+test("Windows discovery prefers standalone and npm over Desktop", async (t) => {
+  const { root } = fixture(t);
+  const dir = join(root, "CLI folder");
+  const bin = join(dir, "node_modules", "@openai", "codex", "bin");
+  mkdirSync(bin, { recursive: true });
+  const js = join(bin, "codex.js");
+  writeFileSync(js, "");
+  const unexpected = () => assert.fail("unexpected Desktop lookup");
+  assert.deepEqual(await windowsCodex('"' + dir + '"', unexpected), [
+    process.execPath,
+    [js],
+  ]);
+  const exe = join(dir, "codex.exe");
+  const other = join(root, "other");
+  mkdirSync(join(other, "codex.exe"), { recursive: true });
+  assert.deepEqual(
+    await windowsCodex([other, dir].join(delimiter), unexpected),
+    [process.execPath, [js]],
+  );
+  writeFileSync(exe, "");
+  const first = join(root, "codex.exe");
+  writeFileSync(first, "");
+  assert.deepEqual(
+    await windowsCodex([dir, root].join(delimiter), unexpected),
+    [exe, []],
+  );
+  assert.deepEqual(
+    await windowsCodex([root, dir].join(delimiter), unexpected),
+    [first, []],
+  );
+});
+
+test("Desktop requires the bundled executable inside an absolute package location", async (t) => {
+  const { root } = fixture(t);
+  const app = join(root, "Desktop package", "app");
+  mkdirSync(join(app, "resources"), { recursive: true });
+  writeFileSync(join(app, "Codex.exe"), "");
+  const location = join(root, "Desktop package");
+  for (const candidate of [
+    undefined,
+    "",
+    "relative",
+    location,
+    location + "\nother",
+  ])
+    await assert.rejects(
+      windowsCodex("", () => candidate),
+      /Codex CLI not found/,
+    );
+  const exe = join(app, "resources", "codex.exe");
+  writeFileSync(exe, "");
+  await assert.rejects(
+    windowsCodex("", () => location + "\n"),
+    /Codex CLI not found/,
+  );
+  assert.deepEqual(await windowsCodex("", () => location), [
+    exe,
+    [],
+    "Desktop",
+  ]);
+});
+
+const windows = { skip: process.platform !== "win32" };
+
+test(
+  "Desktop query filters packages and sorts versions under constrained PowerShell",
+  windows,
+  () => {
+    const base = {
+      PackageFamilyName: "OpenAI.Codex_2p2nqsd0c76g0",
+      SignatureKind: "Store",
+      Status: "Ok",
+      IsDevelopmentMode: false,
+      Version: "30.0",
+      InstallLocation: "bad",
+    };
+    const candidates = [
+      { Version: "9.0", InstallLocation: "old" },
+      { SignatureKind: "Developer" },
+      { SignatureKind: "None" },
+      { PackageFamilyName: "OpenAI.Codex_other" },
+      { IsDevelopmentMode: true },
+      { Status: "Disabled" },
+      { InstallLocation: "" },
+      { Version: "10.0", InstallLocation: "current" },
+    ].map((entry) => ({ ...base, ...entry }));
+    const script = [
+      "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'",
+      "function Get-AppxPackage { param($Name) ConvertFrom-Json '" +
+        JSON.stringify(candidates) +
+        "' | ForEach-Object { $_ } }",
+      desktopQuery,
+    ].join("; ");
+    const ps = join(
+      process.env.SystemRoot,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
+    const result = spawnSync(
+      ps,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-InputFormat",
+        "None",
+        "-Command",
+        script,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "current");
+  },
+);
+
+test(
+  "Desktop discovery rejects relative roots and refreshes a vanished package",
+  windows,
+  (t) => {
+    const { root } = fixture(t);
+    const newer = join(root, "updated");
+    mockDesktop(newer);
+    const probe = String.raw`
+    import { codexCommand, windowsCodex } from "./src/config.mjs";
+    import assert from "node:assert/strict";
+    import { join } from "node:path";
+    import { unlinkSync } from "node:fs";
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const root = process.env.TEST_ROOT;
+    const system = process.env.SystemRoot;
+    const relative = root.slice(2);
+    let calls = 0;
+    cp.execFile = (file, args, opts, cb) =>
+      cb(null, ++calls === 1 ? root : join(root, "updated"));
+    syncBuiltinESMExports();
+    process.env.PATH = relative + "\\app\\resources";
+    await assert.rejects(windowsCodex(process.env.PATH, () => relative), /CLI not found/);
+    delete process.env.SystemRoot;
+    await assert.rejects(codexCommand(), /CLI not found/);
+    process.env.SystemRoot = "\\Windows";
+    await assert.rejects(codexCommand(), /CLI not found/);
+    assert.equal(calls, 0);
+    process.env.SystemRoot = system;
+    const [old] = await codexCommand();
+    assert.equal(old, join(root, "app", "resources", "codex.exe"));
+    unlinkSync(old);
+    const commands = await Promise.all([codexCommand(), codexCommand()]);
+    assert.equal(calls, 2);
+    assert.equal(commands[0][0], join(root, "updated", "app", "resources", "codex.exe"));
+    assert.deepEqual(commands[0], commands[1]);
+  `;
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", probe],
+      {
+        cwd,
+        env: { ...cleanEnv(), TEST_ROOT: root },
+        encoding: "utf8",
+        timeout: 9000,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
+test(
+  "Desktop startup diagnostics and pinned login instructions",
+  windows,
+  (t) => {
+    const { run, home } = fixture(t);
+    const blocked = run("doctor", "", { FAKE_CODEX: "discovery-error" });
+    assert.match(blocked.stderr, /could not check Codex Desktop/);
+    assert.doesNotMatch(blocked.stderr, /private discovery failure/);
+    const broken = run("doctor", "", { FAKE_CODEX: "broken-version" });
+    assert.match(broken.stderr, /Update Codex Desktop/);
+    assert.doesNotMatch(broken.stderr, /private|codex --version/);
+    const pinned = run("doctor", "", { FAKE_CODEX: "out", CODEX_HOME: home });
+    assert.match(pinned.stderr, /CODEX_HOME/);
+    assert.doesNotMatch(pinned.stderr, /Desktop/);
+  },
+);
+
 test("setup checks the selected profile, saves only preferences and prints a usable entry", (t) => {
   const { home, file, run, root } = fixture(t);
   mkdirSync(join(root, "other"));
@@ -66,6 +258,7 @@ test("setup checks the selected profile, saves only preferences and prints a usa
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /gpt-6-luna/);
   assert.match(check.stdout, /Worker limit  10/);
+  if (process.platform === "win32") assert.match(check.stdout, /\(Desktop\)/);
   assert.deepEqual(
     settings({ CODEX_HOME: root, LUNA_SERVICE_TIER: "standard" }, file),
     { home: root, tier: "standard" },
@@ -74,7 +267,9 @@ test("setup checks the selected profile, saves only preferences and prints a usa
 
 test("setup propagates a worker cap independently of the service tier", (t) => {
   const { run } = fixture(t);
-  const result = run("setup", "1\nstandard\ny\n", { LUNA_MAX_WORKERS: "turbo" });
+  const result = run("setup", "1\nstandard\ny\n", {
+    LUNA_MAX_WORKERS: "turbo",
+  });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Worker limit  30/);
   const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
@@ -82,7 +277,10 @@ test("setup propagates a worker cap independently of the service tier", (t) => {
     LUNA_SERVICE_TIER: "standard",
     LUNA_MAX_WORKERS: "30",
   });
-  assert.match(run("doctor", "", { LUNA_MAX_WORKERS: "maximum" }).stdout, /Worker limit  50/);
+  assert.match(
+    run("doctor", "", { LUNA_MAX_WORKERS: "maximum" }).stdout,
+    /Worker limit  50/,
+  );
 });
 
 test("invalid worker settings leave help usable and diagnostics private", (t) => {
@@ -93,15 +291,26 @@ test("invalid worker settings leave help usable and diagnostics private", (t) =>
   assert.match(help.stdout, /lev setup/);
   assert.equal(help.stderr, "");
   for (const result of [
-    ...["serve", "doctor", "setup"].map(command => run(command, "", env)),
-    ...[["src/lev.mjs"], ["luna.mjs"], ["benchmarks/run.mjs", "examples/questions.json"]]
-      .map(args => spawnSync(process.execPath, args, {
-        cwd, input: "", encoding: "utf8", env: { ...cleanEnv(), ...env },
-      })),
+    ...["serve", "doctor", "setup"].map((command) => run(command, "", env)),
+    ...[
+      ["src/lev.mjs"],
+      ["luna.mjs"],
+      ["benchmarks/run.mjs", "examples/questions.json"],
+    ].map((args) =>
+      spawnSync(process.execPath, args, {
+        cwd,
+        input: "",
+        encoding: "utf8",
+        env: { ...cleanEnv(), ...env },
+      }),
+    ),
   ]) {
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr.trim(), /^(Lev|Benchmark failed): Set LUNA_MAX_WORKERS [a-z0-9, .]+$/);
+    assert.match(
+      result.stderr.trim(),
+      /^(Lev|Benchmark failed): Set LUNA_MAX_WORKERS [a-z0-9, .]+$/,
+    );
   }
 });
 
@@ -139,6 +348,7 @@ test("doctor returns actionable failures without writing preferences", (t) => {
     const r = run("doctor", "", { FAKE_CODEX: mode });
     assert.equal(r.status, 1);
     assert.match(r.stderr, message);
+    assert.doesNotMatch(r.stderr, /private discovery failure/);
   }
   assert.equal(existsSync(file), false);
 });
@@ -164,6 +374,10 @@ test("serve keeps stdout protocol-only and returns login guidance in tool errors
   const { result } = JSON.parse(r.stdout.trim().split("\n").at(-1));
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /codex login/);
+  assert.equal(
+    result.content[0].text.includes("Desktop"),
+    process.platform === "win32",
+  );
 });
 
 test("malformed preferences fail closed and missing home enumeration is safe", (t) => {

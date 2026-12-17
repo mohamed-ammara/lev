@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 export const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -21,9 +21,19 @@ export const handshake =
 export function cleanEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env))
-    if (/^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_MAX_WORKERS|LUNA_METER|NODE_OPTIONS)$/i.test(key))
+    if (
+      /^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_MAX_WORKERS|LUNA_METER|NODE_OPTIONS)$/i.test(
+        key,
+      )
+    )
       delete env[key];
   return env;
+}
+export function mockDesktop(root) {
+  if (process.platform !== "win32") return;
+  const dir = join(root, "app", "resources");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "codex.exe"), "");
 }
 export function isolated(t) {
   const home = mkdtempSync(join(tmpdir(), "lev-offline-"));

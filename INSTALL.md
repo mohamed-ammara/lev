@@ -10,9 +10,11 @@ Keep the source in a stable location. For a new download, clone the Lev reposito
 
 ## 2. Check the login and prerequisites
 
-- Check `node --version` (22 or newer) and `codex --version`. If needed, help install [Node.js LTS](https://nodejs.org/en/download) and the [Codex CLI](https://developers.openai.com/codex/cli/) using an official method for the user's OS. Respect the host's permission prompts.
+- Check `node --version` (22 or newer). If needed, help install [Node.js LTS](https://nodejs.org/en/download). Respect the host's permission prompts.
 - From the Lev directory, run `node src/cli.mjs doctor` with `LUNA_SERVICE_TIER=standard` in the command environment. Use the user's usual Codex profile. If the intended profile is unclear or conflicts with a saved Lev preference, ask before switching. Keep the same profile for registration and verification.
-- If sign-in is required, have the user complete `codex login` with ChatGPT locally and rerun the check. Never request, read or copy credentials. If Luna Low is unavailable, explain the issue and stop before registering.
+- On Windows, doctor checks the standalone CLI first, then the current user's Store-signed `OpenAI.Codex` package. A version marked `(Desktop)` means the bundled CLI works without a standalone install. Do not require `codex --version` or add the versioned app directory to PATH. If doctor reports no CLI, help install [Codex Desktop for Windows](https://developers.openai.com/codex/app/windows/) or the [standalone CLI](https://developers.openai.com/codex/cli/) and rerun doctor.
+- On macOS and Linux, if doctor reports no CLI, help install the [standalone CLI](https://developers.openai.com/codex/cli/), ensure the target client has `codex` on PATH and rerun doctor.
+- If sign-in is required, have the user sign in to Codex Desktop for the default Windows profile or complete `codex login` with ChatGPT locally and rerun the check. Never request, read or copy credentials. If Luna Low is unavailable, explain the issue and stop before registering.
 - Skip the interactive setup wizard when configuring the client directly. The wizard prints a configuration for a human to copy.
 
 ## 3. Register one server
@@ -24,17 +26,19 @@ node -p "process.execPath"
 node -p "require('node:path').resolve('src/lev.mjs')"
 ```
 
-For **Codex CLI**, inspect `codex mcp get lev --json` locally. If the entry is absent, substitute the two paths above into this command. Keep the quotes for paths with spaces.
+For **Codex CLI** with `codex` on PATH, inspect `codex mcp get lev --json` locally. If the entry is absent, substitute the two paths above into this command. Keep the quotes for paths with spaces.
 
 ```sh
 codex mcp add lev --env LUNA_SERVICE_TIER=standard -- "<absolute Node executable>" "<absolute path to src/lev.mjs>"
 ```
 
-For **other clients**, register a local stdio server named `lev` with the Node executable as the command, the absolute server path as its only argument and `LUNA_SERVICE_TIER` set to `standard`. See the [JSON example](examples/mcp.json) for clients using `mcpServers`. Use the host's own registration tool when available. Only pin `CODEX_HOME` to an absolute directory when the user wants a specific profile. Make sure the client can find Codex on PATH.
+For **Codex Desktop** without a standalone CLI, use the app's MCP settings or merge a `[mcp_servers.lev]` table into the active Codex configuration (normally `~/.codex/config.toml`). Follow the [TOML example](README.md#manual-configuration) using both absolute paths above. Preserve existing entries. Do not paste JSON into TOML.
+
+For **other clients**, register a local stdio server named `lev` with the Node executable as the command, the absolute server path as its only argument and `LUNA_SERVICE_TIER` set to `standard`. See the [JSON example](examples/mcp.json) for clients using `mcpServers`. Use the host's own registration tool when available. Only pin `CODEX_HOME` to an absolute directory when the user wants a specific profile. Make sure the client has access to the same Codex installation and profile as doctor.
 
 ## 4. Verify and hand back
 
-Check the saved entry in the target client. For Codex CLI, run `codex mcp get lev --json` again and verify the command, arguments, tier and enabled state. Keep private configuration out of chat.
+Check the saved entry in the target client. For Codex CLI with `codex` on PATH, run `codex mcp get lev --json` again and verify the command, arguments, tier and enabled state. Keep private configuration out of chat.
 
 Confirm that the client discovers `judge` and `batch_judge`. If a restart is needed first, test the local server separately. Launch the configured command and send these newline-delimited messages to stdin, then close stdin.
 
