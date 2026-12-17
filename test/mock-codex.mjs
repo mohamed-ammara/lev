@@ -166,6 +166,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
 } else {
   const spawn = cp.spawn;
+  if (mode === "benchmark-timeout") {
+    const original = cp.spawnSync;
+    cp.spawnSync = (file, args, options) => {
+      appendFileSync(process.env.TRACE, String(options.timeout));
+      return original(file, args, options);
+    };
+  }
   if (mode === "lifecycle") {
     const remove = fs.rm;
     fs.rm = (dir, opts, cb) =>

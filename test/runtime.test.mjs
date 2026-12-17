@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { frames, MAX_FRAME, checkOutput } from "../src/limits.mjs";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { adaptiveBulk, splitJobs } from "../src/work-queue.mjs";
 import { validate, validateItems } from "../src/tools.mjs";
@@ -508,5 +508,74 @@ test("scheduler suppresses all totals when a usage field is missing", (t) => {
   assert.deepEqual(
     [report.input, report.cached, report.output],
     [null, null, null],
+  );
+});
+
+const orderedItems = Array.from({ length: 276 }, (_, i) => ({
+  question: "?", text: "sample", choices: [String(i), "other"],
+}));
+const orderedBatch = (id, flag, progress = false) =>
+  packet(id, "tools/call", {
+    name: "batch_judge",
+    arguments: { items: [{ ...orderedItems[0], text: flag }, ...orderedItems.slice(1)] },
+    _meta: progress ? { progressToken: id } : undefined,
+  });
+
+test("elevated pool drains a failed batch and recovers in order", (t) => {
+  const { env, run, root } = fixture(t, "trace");
+  env.LUNA_MAX_WORKERS = "maximum";
+  env.TEMP = env.TMP = env.TMPDIR = root;
+  const { out } = run([
+    packet(1, "tools/list", {}),
+    orderedBatch(2, "crash"),
+    orderedBatch(3, "ok"),
+  ]);
+  const tool = out[0].result.tools.find(x => x.name === "batch_judge");
+  assert.match(tool.description, /Worker limit: 50\./);
+  assert.match(out[1].result.content[0].text, /stopped/);
+  assert.deepEqual(out[2].result.structuredContent.labels, orderedItems.map(x => x.choices[0]));
+  assert.equal(readFileSync(env.TRACE, "utf8").match(/catalog/g).length, 1);
+  assert.deepEqual(readdirSync(root).filter(name => name.startsWith("lev-")), []);
+});
+
+test("cancel after progress and reuse an elevated pool", { timeout: 20000 }, async (t) => {
+  const { env } = fixture(t);
+  env.LUNA_MAX_WORKERS = "12";
+  const child = spawn(process.execPath, args, { env, cwd });
+  t.after(() => child.kill());
+  const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const closed = once(child, "close");
+  child.stdin.write(handshake + lines([orderedBatch(1, "hang", true)]));
+  await reader.next();
+  assert.equal(JSON.parse((await reader.next()).value).method, "notifications/progress");
+  child.stdin.end(lines([
+    packet(undefined, "notifications/cancelled", { requestId: 1 }),
+    orderedBatch(2, "ok"),
+  ]));
+  const replies = [];
+  for await (const line of reader) {
+    const message = JSON.parse(line);
+    if (message.id !== undefined) replies.push(message);
+  }
+  assert.equal((await closed)[0], 0);
+  assert.deepEqual(replies.map(r => r.id), [2]);
+  assert.deepEqual(replies[0].result.structuredContent.labels, orderedItems.map(x => x.choices[0]));
+});
+
+test("benchmark gives one worker time for all twenty waves", (t) => {
+  const { env, root } = fixture(t, "benchmark-timeout");
+  env.NODE_OPTIONS = "--import=./test/mock-codex.mjs";
+  env.LUNA_MAX_WORKERS = "1";
+  const file = join(root, "rows.json");
+  writeFileSync(file, JSON.stringify(Array(10000).fill({ question: "?", text: "ok", expected: "yes" })));
+  const result = spawnSync(process.execPath, ["benchmarks/run.mjs", file, "--live"], {
+    cwd, env, encoding: "utf8", timeout: 20000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(env.TRACE, "utf8"), "6200000");
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(
+    [report.workerLimit, report.workers, report.scheduledRequests, report.correct, report.meteringComplete],
+    [1, 1, 20, 10000, true],
   );
 });

@@ -65,10 +65,44 @@ test("setup checks the selected profile, saves only preferences and prints a usa
   const check = run("doctor", "", { EXPECT_HOME: home });
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /gpt-6-luna/);
+  assert.match(check.stdout, /Worker limit  10/);
   assert.deepEqual(
     settings({ CODEX_HOME: root, LUNA_SERVICE_TIER: "standard" }, file),
     { home: root, tier: "standard" },
   );
+});
+
+test("setup propagates a worker cap independently of the service tier", (t) => {
+  const { run } = fixture(t);
+  const result = run("setup", "1\nstandard\ny\n", { LUNA_MAX_WORKERS: "turbo" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Worker limit  30/);
+  const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+  assert.deepEqual(entry.mcpServers.lev.env, {
+    LUNA_SERVICE_TIER: "standard",
+    LUNA_MAX_WORKERS: "30",
+  });
+  assert.match(run("doctor", "", { LUNA_MAX_WORKERS: "maximum" }).stdout, /Worker limit  50/);
+});
+
+test("invalid worker settings leave help usable and diagnostics private", (t) => {
+  const { run } = fixture(t);
+  const env = { LUNA_MAX_WORKERS: "private-value" };
+  const help = run("--help", "", env);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /lev setup/);
+  assert.equal(help.stderr, "");
+  for (const result of [
+    ...["serve", "doctor", "setup"].map(command => run(command, "", env)),
+    ...[["src/lev.mjs"], ["luna.mjs"], ["benchmarks/run.mjs", "examples/questions.json"]]
+      .map(args => spawnSync(process.execPath, args, {
+        cwd, input: "", encoding: "utf8", env: { ...cleanEnv(), ...env },
+      })),
+  ]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr.trim(), /^(Lev|Benchmark failed): Set LUNA_MAX_WORKERS [a-z0-9, .]+$/);
+  }
 });
 
 test("setup preserves previous settings on failure, EOF or cancellation and supports inheritance", (t) => {

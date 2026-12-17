@@ -1,3 +1,6 @@
+import { batchFormat } from "../src/batch-format.mjs";
+import { planBatch, splitJobs } from "../src/work-queue.mjs";
+import { validateItems } from "../src/tools.mjs";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -49,6 +52,27 @@ for (const [workload, policy, batches, workers] of [
     workload + " " + policy,
   );
 }
+const scaling = JSON.parse(readFileSync("benchmarks/colab-scaling.json"));
+assert.equal(scaling.synthetic_sha256, digest);
+assert.equal(scaling.results.length, 12);
+assert.equal(scaling.results.reduce((n, r) => n + r.metered_batches, 0), 440);
+const mixed = JSON.parse(readFileSync("benchmarks/mixed.json"));
+const items = validateItems({
+  items: Array(100).fill(mixed).flat().map(({ expected, ...item }) => item),
+});
+for (const [limit, distinct] of [[10, 1], [20, 1], [30, 30], [40, 2], [50, 1]]) {
+  const jobs = splitJobs(items, planBatch(items.length, limit).batchSize, true);
+  const payloads = jobs.map(job => JSON.stringify(batchFormat(job)));
+  assert.equal(new Set(payloads).size, distinct);
+}
+const affinity = JSON.parse(readFileSync("benchmarks/colab-affinity.json"));
+assert.equal(affinity.results.length, 12);
+assert.equal(affinity.results.reduce((n, r) => n + r.incorrect, 0), 51);
+assert.equal(affinity.results.reduce((n, r) => n + r.input_tokens + r.output_tokens, 0), 5655560);
+const memory = JSON.parse(readFileSync("benchmarks/windows-memory.json"));
+assert.equal(memory.slice(0, 4).reduce((n, r) => n + r.correct, 0), 17520);
+assert.equal(memory.slice(4).reduce((n, r) => n + r.correct, 0), 996);
+console.log("Verified measurement totals and distinct synthetic payloads");
 const report = JSON.parse(
   execFileSync(
     process.execPath,

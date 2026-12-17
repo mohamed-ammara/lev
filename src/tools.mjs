@@ -54,8 +54,7 @@ export function validate(value) {
 }
 export const batch = {
   name: "batch_judge",
-  description:
-    "Classify independent items in input order. Up to 10,000 items per call, 10 workers and 500 items per worker batch. Returns a JSON array of labels.",
+  description: `Classify independent items in input order. Up to 10,000 items per call and 500 items per worker batch. Returns a JSON array of labels.`,
   inputSchema: {
     type: "object",
     additionalProperties: false,

@@ -1,4 +1,3 @@
-import { MAX_WORKERS } from "./work-queue.mjs";
 import { batchFormat } from "./batch-format.mjs";
 import { spawn, execFile } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -432,7 +431,15 @@ export function createWorker() {
     },
   };
 }
-export const workers = Array.from({ length: MAX_WORKERS }, createWorker);
+let workers;
+export function workerPool(limit) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+    throw Error("Invalid worker count");
+  if (workers && workers.length !== limit)
+    throw Error("Worker limit is fixed at startup");
+  workers ??= Array.from({ length: limit }, createWorker);
+  return workers;
+}
 
 let current;
 export function selectProfile(config) {
@@ -441,5 +448,5 @@ export function selectProfile(config) {
   current = config;
 }
 export function close() {
-  for (const worker of workers) worker.close();
+  for (const worker of workers ?? []) worker.close();
 }

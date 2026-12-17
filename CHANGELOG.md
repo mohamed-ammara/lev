@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.0.0 - 2026-12-17 (release candidate)
+## 1.1.0 - 2026-12-17
+
+- Configure 1–50 Codex workers with `LUNA_MAX_WORKERS` or use a preset. The default remains 10.
+- Show the limit in doctor and MCP tool discovery. Keep invalid settings out of diagnostics and allow help without configuration.
+- Report the worker limit and scheduled concurrency in benchmarks. Pin historical scheduler comparisons to ten workers.
+- Document installation size, memory retention, concurrency trials, CPU affinity and Jev batching limits.
+
+## 1.0.0 - 2026-12-17
 
 - Respect output backpressure, release cancelled queue entries immediately and reject malformed Unicode.
 - Improve Codex error messages and enforce complete benchmark metering.

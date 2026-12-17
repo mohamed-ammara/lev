@@ -4,10 +4,11 @@ import { fileURLToPath } from "node:url";
 
 import { MAX_FRAME, checkOutput } from "../src/limits.mjs";
 import { validateItems } from "../src/tools.mjs";
-import { splitJobs, planBatch } from "../src/work-queue.mjs";
+import { workerLimit, splitJobs, planBatch } from "../src/work-queue.mjs";
 import { version } from "../src/version.mjs";
 
 function main() {
+  const limit = workerLimit(process.env.LUNA_MAX_WORKERS);
   const [file, flag, breakdown, ...extra] = process.argv.slice(2);
   if (
     !file ||
@@ -28,7 +29,7 @@ function main() {
     if (!item.choices.includes(rows[i].expected))
       throw Error("Invalid expected label at index " + i);
   }
-  const jobs = splitJobs(items, planBatch(items.length).batchSize, true);
+  const jobs = splitJobs(items, planBatch(items.length, limit).batchSize, true);
   checkOutput(items);
   if (Buffer.byteLength(JSON.stringify(items)) + 128 > MAX_FRAME)
     throw Error("Split input into smaller calls");
@@ -51,7 +52,7 @@ function main() {
     process.execPath,
     [fileURLToPath(new URL("../src/lev.mjs", import.meta.url))],
     {
-      timeout: Math.max(360000, Math.ceil(jobs.length / 10) * 310000),
+      timeout: Math.max(360000, Math.ceil(jobs.length / limit) * 310000),
       input: [
         {
           jsonrpc: "2.0",
@@ -119,6 +120,8 @@ function main() {
         byQuestion: breakdown ? Object.fromEntries(byQuestion) : undefined,
         seconds,
         itemsPerSecond: rows.length / seconds,
+        workerLimit: limit,
+        workers: Math.min(limit, jobs.length),
         scheduledRequests: jobs.length,
         meteringComplete,
         meteredRequests: usage.length,

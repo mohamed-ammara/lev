@@ -6,7 +6,7 @@ import {
   planBatch,
   splitJobs,
 } from "../src/work-queue.mjs";
-import { workers, close } from "../src/engine.mjs";
+import { workerPool, close } from "../src/engine.mjs";
 import { settings } from "../src/config.mjs";
 import { validateItems } from "../src/tools.mjs";
 
@@ -41,13 +41,16 @@ const rows =
 const items = validateItems({
   items: rows.map(({ expected, ...item }) => item),
 });
+// Historical policies were measured with a fixed ten-slot pool.
+const workers = workerPool(10);
 const legacy = policy === "before" && workload === "edge";
-const { count, batchSize } = planBatch(items.length);
+const { count, batchSize } = planBatch(items.length, workers.length);
 const jobs = splitJobs(items, legacy ? 500 : batchSize, !legacy);
 const pool = policy === "before" ? workers.slice(0, count) : workers;
 const summary = {
   workload,
   policy,
+  workerLimit: workers.length,
   sha256: createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
   items: items.length,
   batches: jobs.length,

@@ -12,8 +12,9 @@ import {
   validate,
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
+import { workerLimit } from "./work-queue.mjs";
 
-async function doctor(config) {
+async function doctor(config, limit) {
   const [command, args] = codexCommand();
   try {
     const version = execFileSync(command, [...args, "--version"], {
@@ -31,13 +32,14 @@ async function doctor(config) {
   }
   console.log("Codex home    " + (config.home || "Codex default"));
   console.log("Service tier  " + (config.tier || "Codex default"));
+  console.log("Worker limit  " + limit);
   await inspectAccount(config);
   console.log(
     "Signed in with ChatGPT. Codex lists gpt-6-luna with low reasoning effort.",
   );
 }
 
-async function setup() {
+async function setup(limit) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const iter = lines[Symbol.asyncIterator]();
   async function ask(prompt) {
@@ -65,6 +67,7 @@ async function setup() {
         home || process.env.CODEX_HOME,
         saved.tier || process.env.LUNA_SERVICE_TIER,
       ),
+      limit,
     );
     if (
       (home && process.env.CODEX_HOME && home !== process.env.CODEX_HOME) ||
@@ -79,6 +82,8 @@ async function setup() {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_MAX_WORKERS !== undefined)
+      env.LUNA_MAX_WORKERS = String(limit);
     const entry = {
       command: process.execPath,
       args: [fileURLToPath(new URL("./lev.mjs", import.meta.url))],
@@ -102,10 +107,10 @@ try {
       await import("./lev.mjs");
       break;
     case "doctor":
-      await doctor(settings());
+      await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
-      await setup();
+      await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "--help":
     case "-h":

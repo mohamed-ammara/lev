@@ -1,11 +1,22 @@
-import { adaptiveBulk } from "./work-queue.mjs";
-import { close, workers, selectProfile } from "./engine.mjs";
+import { adaptiveBulk, workerLimit } from "./work-queue.mjs";
+import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, missingCLI } from "./config.mjs";
 import { version } from "./version.mjs";
-import { tool, batch, validate, validateItems } from "./tools.mjs";
+import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
 
 import { once } from "node:events";
+let workers;
+try {
+  workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
+} catch (e) {
+  console.error("Lev: " + e.message);
+  process.exit(1);
+}
+const batch = {
+  ...batchTool,
+  description: batchTool.description + " Worker limit: " + workers.length + ".",
+};
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const outputStop = new AbortController();
 // Each producer awaits its write, so at most one frame per producer can wait.

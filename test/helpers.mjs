@@ -21,7 +21,7 @@ export const handshake =
 export function cleanEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env))
-    if (/^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_METER|NODE_OPTIONS)$/i.test(key))
+    if (/^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_MAX_WORKERS|LUNA_METER|NODE_OPTIONS)$/i.test(key))
       delete env[key];
   return env;
 }

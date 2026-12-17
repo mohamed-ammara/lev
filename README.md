@@ -20,9 +20,95 @@ You'll need a ChatGPT account with access to Luna in Codex. If you need to sign 
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
+## Choosing a worker limit
+
+Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
+
+```json
+{
+  "LUNA_SERVICE_TIER": "standard",
+  "LUNA_MAX_WORKERS": "30"
+}
+```
+
+| Preset | Limit | When to try it |
+| --- | ---: | --- |
+| `standard` | 10 | Start here, especially for long choice lists. |
+| `fast` | 20 | Try more parallelism with a moderate memory increase. |
+| `turbo` | 30 | Test on larger workloads where elapsed time matters. |
+| `maximum` | 50 | Experiment with high throughput on large batches of short items. |
+
+The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. We have not measured sustained use at 30–50 workers or tested those limits live on Windows. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
+
+### Colab results
+
+With **50 workers**, Lev classified **10,000 short items in 24.40 seconds** at the median (410 items/s). We repeated 100 synthetic items in order and rotated the worker limits over three trials each. These scores measure consistency on repeated examples.
+
+| Workers | Median time | Time range | Correct across 30,000 | Mean peak private RAM |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 39.48 s | 38.97–46.76 s | 29,983 | 948 MiB |
+| 40 | 30.78 s | 29.02–37.90 s | 29,742 | 1,210 MiB |
+| 50 | 24.40 s | 22.78–33.80 s | 29,990 | 1,494 MiB |
+
+The 50 workers all received the same 200-item batch. At 40 workers there were two distinct batches, and at 30 there were 30. Cached input ranged from 21–30%, 30–31% and 8–12% respectively. Batch composition, cache reuse and service load can all affect timing. Expect different results with unique inputs. A separate single run at 20 workers (`fast`) took 53.28 s.
+
+On **1,000 public examples** with label names, 30 workers took 45% less time and used 34% more tokens than 10. At 40 workers, time rose 5% and tokens rose 51% relative to 10. Each setting ran once, in ascending order. These runs cannot establish a repeatable speedup or isolate the effect of concurrency on accuracy.
+
+| Workers | Time | Correct | Input + output tokens | Peak private RAM |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 14.81 s | 794 | 77,186 | 312 MiB |
+| 30 | 8.20 s | 790 | 103,415 | 746 MiB |
+| 40 | 15.57 s | 779 | 116,525 | 1,036 MiB |
+
+In a separate CPU affinity test, 50 workers took 32.06 s with one logical CPU and 22.75 s with eight. Lev leaves CPU affinity to the operating system. [Trial data, CPU results and methodology](benchmarks/README.md#colab-worker-scaling) cover the experimental builds of `9dd7f9a` used for these tests.
+
+## Installation size and memory use
+
+A fresh Git clone of `9dd7f9a` took **237 KiB** including Git history, or **424 KiB** with file sizes rounded up to 4 KiB blocks. The GitHub source ZIP was **58 KiB** compressed and **144 KiB** extracted. These figures exclude Node.js and the Codex CLI. Lev installs no runtime npm dependencies and downloads no model weights.
+
+Before the first judgment, the idle server used **16 MiB of private RAM** and **44 MiB including shared pages**. Workers stay open for reuse after a call, so memory can remain higher afterward. The table shows observed peaks across two runs per workload, rounded to the nearest MiB.
+
+| Live batch | Workers | Peak Lev server RSS | Peak private RAM, full process tree | Peak summed RSS, full process tree |
+| --- | ---: | ---: | ---: | ---: |
+| 1 public example (index 0) | 1 | 54–55 MiB | 47–48 MiB | 182–184 MiB |
+| 100 mixed examples | 4 | 56 MiB | 119 MiB | 569–573 MiB |
+| 1,000 public examples | 10 | 63–65 MiB | 279 MiB | 1,363–1,372 MiB |
+
+The full tree includes Lev, Codex and console hosts. Private RAM (USS) excludes shared pages. Resident memory (RSS) includes them, so adding up RSS can count the same pages several times. The server column is already included in the tree's summed RSS.
+
+Measured on Windows 11 with Node.js 26.12.1, Codex CLI 0.178.0 and Luna Low on Standard. Each run used a fresh server and one `batch_judge` call on the [benchmark inputs](benchmarks/README.md). Windows reported the server's peak working set. Tree totals were sampled roughly every 65–96 ms and may miss short spikes. On the second 1,000-item run, Argus 0.8.0 independently measured 277 MiB of private RAM across the same 21 processes. These figures vary with workload and platform.
+
+### Larger workloads
+
+For the short batches below, we repeated the same [100 synthetic items](benchmarks/mixed.json) in order. The [document workload](benchmarks/scheduler.mjs) uses 20 synthetic reports of 30 KiB each. These runs measure resource use on repetitive inputs. They do not estimate accuracy on new examples.
+
+Each workload ran once on a fresh server with the same settings as above. Time covers the call from submission to response. Private RAM includes the whole process tree. The last column is a separate reading two seconds after the response, so it can exceed the highest sample taken during the call.
+
+| Input | Workers / batches | Time | Peak summed RSS | Peak private RAM | Private RAM after 2 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2,500 short items | 10 / 10 | 28.96 s | 1,365 MiB | 280 MiB | 284 MiB |
+| 5,000 short items | 10 / 10 | 52.96 s | 1,392 MiB | 307 MiB | 301 MiB |
+| 10,000 short items | 10 / 20 | 100.47 s | 1,443 MiB | 357 MiB | 349 MiB |
+| 20 documents | 5 / 5 | 3.68 s | 710 MiB | 152 MiB | 149 MiB |
+
+The [Windows measurements](benchmarks/windows-memory.json) include the larger workloads and ten repeated calls. All 17,520 labels matched the expected answers. Sampling intervals averaged 80–112 ms per run. Argus measured 358 MiB of private RAM during the 10,000-item call. These Windows tests used the default limit of ten workers. Longer inputs, larger choice sets and queued calls can use more RAM.
+
+**Repeated calls.** One server handled ten consecutive calls of 100 mixed items with four workers. Private RAM measured two seconds after each response rose from **120 MiB after call 1** to **176 MiB after call 10**. The highest in-call sample was 179 MiB. All 1,000 labels came back and 996 were correct.
+
+In a separate 18-call run with the same workload, we checked which ephemeral threads Codex still had loaded after Lev unsubscribed. Each worker had 9–10 of its 18 threads loaded after the last call and zero after about a minute idle. Across the full process tree, private RAM fell from **194 MiB after call 18** to **147 MiB after about 70 seconds idle**. Lev itself used about 19 MiB at both points. This shows delayed thread cleanup in Codex CLI 0.178.0. The workers remained open for reuse, and the test does not establish a long-term memory ceiling.
+
 ## Lev vs Jev
 
 **Cost.** Lev uses your existing ChatGPT login in Codex. Live calls count toward your plan's usage limits. [TypeSafe's direct API pricing](https://typesafe.ai/pricing) lists Jev at **$0.042 per million input tokens** with free output. As of December 17, 2026, the [Jev 1.16 launch discount](https://typesafe.ai/blog/jev-1-16) brings `jev-1.16.0` to **$0.021 per million** through December 31, 2026 UTC. At 500 billable input tokens per decision, 1,000 decisions would cost $0.021 at the standard rate or $0.0105 during the promotion.
+
+**Batching.** [TypeSafe's Jev API](https://typesafe.ai/pricing) evaluates multiple questions in parallel against one shared `state` per request. We couldn't verify native batching of independent documents in that API. For separate records, the two MCP servers below offer different workflows.
+
+| MCP tool | What one call accepts | Parallelism |
+| --- | --- | --- |
+| [Lev `batch_judge`](#batch_judge) | Up to 10,000 items, each with its own question and choices | 10 Codex workers by default, configurable up to 50 |
+| [baize7815's third-party Jev gateway](https://github.com/baize7815/jev-mcp-open-source/blob/252f2cabe46a7681222bd014f67528c8f12ee24e/README.en.md#batch_judge) | Up to 10 records sharing one set of questions | Up to 3 records at a time |
+
+The [gateway's 128 KB limit](https://github.com/baize7815/jev-mcp-open-source/blob/252f2cabe46a7681222bd014f67528c8f12ee24e/src/workflows.ts#L228-L235) covers serialized tool input. [Lev's 8 MiB limit](#how-batching-works) covers the entire MCP message, with additional input and output budgets. These limits describe how to split work. We have no matching live Jev timing for [Lev's 10,000-item synthetic run](#larger-workloads).
 
 **Accuracy.** We scored the same 1,000 examples from [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench), with 250 each from SST-2, Emotion, AG News and Banking77. The published Jev predictions predate 1.16. They cannot establish how Lev compares with that release.
 
@@ -106,9 +192,9 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 ## How batching works
 
-Lev queues tool calls and runs up to ten Codex workers within each call. Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. All items use the same general instructions. Include any task-specific criteria directly in the question.
+Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. All items use the same general instructions. Include any task-specific criteria directly in the question.
 
-For 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. A single item that exceeds these budgets is rejected before any inference.
+With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. A single item that exceeds these budgets is rejected before any inference.
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
@@ -116,7 +202,7 @@ Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inpu
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. An abrupt process kill bypasses cleanup.
 
-Workers time out after 90 seconds for up to 25 items, then 180–300 seconds depending on batch size. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
+Workers time out after 90 seconds for up to 25 items, then 180–300 seconds depending on batch size. Increasing concurrency can therefore shorten the timeout per batch. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
 
 ## Configuration and privacy
 
@@ -124,6 +210,7 @@ Workers time out after 90 seconds for up to 25 items, then 180–300 seconds dep
 | --- | --- |
 | `CODEX_HOME` | Inherits the client's Codex profile. Set an absolute directory to select a specific profile. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
+| `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
 | `LUNA_METER` | Set to `1` to write per-request token counts and tier to stderr. Leave unset to disable. |
 
 Lev sends your text, questions and choices to OpenAI through Codex. Live calls consume account usage. Use only data you have permission to send. Keep credentials out of MCP configuration and Git. Workers use read-only temporary workspaces and request low reasoning effort.

@@ -1,16 +1,25 @@
-export const MAX_WORKERS = 10;
+const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
+
+export function workerLimit(value = "standard") {
+  if (typeof value === "string" && Object.hasOwn(profiles, value)) return profiles[value];
+  if (typeof value === "string" && /^[1-9][0-9]?$/.test(value) && Number(value) <= 50) return Number(value);
+  throw Error(
+    "Set LUNA_MAX_WORKERS to an integer from 1 to 50 or standard, fast, turbo, maximum.",
+  );
+}
+
 const MAX_BATCH = 500;
 
-export function planBatch(size) {
+export function planBatch(size, limit = profiles.standard) {
   if (!Number.isSafeInteger(size) || size < 1)
     throw Error("Invalid item count");
-  const count = Math.min(MAX_WORKERS, Math.ceil(size / 25));
-  return {
-    count,
-    batchSize: Math.ceil(
-      size / (count * Math.ceil(size / (count * MAX_BATCH))),
-    ),
-  };
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+    throw Error("Invalid worker count");
+  const target = Math.min(limit, Math.ceil(size / 25));
+  const waves = Math.ceil(size / (target * MAX_BATCH));
+  const batchSize = Math.ceil(size / (target * waves));
+  // Rounding can leave a slot unused. Byte limits may split jobs further.
+  return { count: Math.min(target, Math.ceil(size / batchSize)), batchSize };
 }
 
 // Budget the encoded text and distinct enums before allocating a full schema.
@@ -63,8 +72,8 @@ export function splitJobs(items, batchSize, balanced = false) {
 }
 
 export function adaptiveBulk(items, workers, options = {}) {
-  const { batchSize } = planBatch(items.length);
-  return bulk(items, workers.slice(0, MAX_WORKERS), {
+  const { batchSize } = planBatch(items.length, workers.length);
+  return bulk(items, workers, {
     ...options,
     batchSize,
     balanced: true,

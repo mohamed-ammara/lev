@@ -1,5 +1,74 @@
 # Evaluating Lev
 
+## Colab worker scaling
+
+These runs used Google Colab Linux (AMD EPYC 7B12, 8 logical CPUs, 51 GiB RAM), Node 26.12.1, Codex CLI 0.178.0 and Luna Low on Standard. Each experimental copy of `9dd7f9a` changed only the worker limit. The current server exposes that limit as `LUNA_MAX_WORKERS`.
+
+Each run started a fresh server, completed MCP discovery, waited two seconds and timed one `batch_judge` call from submission through receipt of the response. The synthetic input cycled [mixed.json](mixed.json) 100 times in order. The [public sample](#rebuilding-the-public-sample) used 1,000 examples with bare labels. The table follows execution order. All 440 batches reported usage. Cached tokens are included in input. RAM is the highest sampled private working set (USS) across Lev and its descendants during each call, in MiB.
+
+| Workload | Round | Workers | Seconds | Correct | Input | Cached | Output | RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| synthetic | 1 | 30 | 39.4753 | 10000 | 417686 | 34432 | 52301 | 947.46 |
+| synthetic | 1 | 40 | 29.0154 | 9927 | 424221 | 130658 | 51053 | 1212.81 |
+| synthetic | 1 | 50 | 33.8038 | 9990 | 430128 | 91392 | 50780 | 1477.13 |
+| synthetic | 2 | 40 | 37.9043 | 9889 | 423898 | 128000 | 50855 | 1207.50 |
+| synthetic | 2 | 50 | 22.7780 | 10000 | 430126 | 129024 | 50550 | 1503.39 |
+| synthetic | 2 | 30 | 38.9744 | 9983 | 417668 | 50304 | 52534 | 950.54 |
+| synthetic | 3 | 50 | 24.3978 | 10000 | 430122 | 123648 | 50550 | 1501.23 |
+| synthetic | 3 | 30 | 46.7551 | 10000 | 417664 | 33536 | 51342 | 946.92 |
+| synthetic | 3 | 40 | 30.7777 | 9926 | 423882 | 129280 | 51114 | 1210.77 |
+| public | 1 | 10 | 14.8051 | 794 | 71059 | 0 | 6127 | 312.43 |
+| public | 1 | 30 | 8.2049 | 790 | 97071 | 0 | 6344 | 746.42 |
+| public | 1 | 40 | 15.5663 | 779 | 110073 | 0 | 6452 | 1036.08 |
+
+Each synthetic run used one batch per worker (333–334, 250 or 200 items respectively). The 40-worker runs made 73, 111 and 74 errors. The experiment varied both concurrency and batch boundaries, so the cause remains uncertain. The public sample used 100, 33–34 or 25 items per batch respectively. A cap of 50 would still schedule only 40 batches for these 1,000 items.
+
+The [per-run data](colab-scaling.json) includes input hashes, observed processes, sampling intervals and memory after each response. The synthetic hash covers the 100-row source before repetition. Repeating every 100 rows produced **one distinct payload** at 50 workers, two at 40 and 30 at 30. Cached input was 21–30%, 30–31% and 8–12% respectively. The public trials ran sequentially with zero cached input. With one run per setting, timing variance is unknown. Cache reuse, execution order and service load complicate comparisons.
+
+Two earlier single runs used the same synthetic workload. Each completed 20 identical batches of 500 items, with 10,000 correct labels. These runs sit outside the rotated trials. We did not test the 20-worker preset on the public sample.
+
+| Workers | Seconds | Input | Cached | Output | Peak private MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 102.0819 | 411432 | 130560 | 51293 | 405.23 |
+| 20 | 53.2803 | 411790 | 120408 | 51294 | 684.68 |
+
+### CPU affinity
+
+We separately pinned Lev and its descendants to subsets of the same VM's logical CPUs with Linux `taskset`. The first four CPUs corresponded to separate reported cores. Eight included their SMT siblings. One run per cell used the same 10,000 synthetic items. The monitor observed the requested worker counts and no process affinity violations.
+
+| Logical CPUs | 10 workers | 30 workers | 50 workers |
+| ---: | ---: | ---: | ---: |
+| 1 | 105.44 s | 42.53 s | 32.06 s |
+| 2 | 105.10 s | 43.26 s | 25.82 s |
+| 4 | 101.07 s | 40.33 s | 24.51 s |
+| 8 | 101.30 s | 37.83 s | 22.75 s |
+
+The [affinity results in execution order](colab-affinity.json) record observed workers, errors, tokens, cache hits, sampling intervals and private RAM. All 400 batches reported usage, totaling 5,655,560 input and output tokens. Of 120,000 labels, 119,949 were correct. The four-CPU runs accounted for all errors (50 with ten workers and one with 30).
+
+With 50 workers, sampled peak private RAM rose from 1,083 MiB on one logical CPU to 1,473 MiB on eight. The VM, remote service load and caching can affect these measurements. They do not establish an optimal worker count for other machines.
+
+### Running a comparison
+
+To exercise the same synthetic workload from the repository root, use Node and a POSIX shell. The last command consumes account usage. The CLI runner includes startup and shutdown in its timings, unlike the Colab measurements.
+
+```sh
+node -e "const fs=require('node:fs'), rows=require('./benchmarks/mixed.json'); fs.mkdirSync('local',{recursive:true}); fs.writeFileSync('local/mixed-10k.json',JSON.stringify(Array(100).fill(rows).flat()))"
+LUNA_MAX_WORKERS=30 LUNA_SERVICE_TIER=standard npm run benchmark -- local/mixed-10k.json --live
+```
+
+To match the Colab timing boundary, use the optional [measurement script](measure.py) with Python 3.11+ and psutil. The following live commands consume account usage. The second requires Linux and available CPUs 0–3.
+
+```sh
+LUNA_MAX_WORKERS=30 python benchmarks/measure.py local/mixed-10k.json --live
+LUNA_MAX_WORKERS=50 python benchmarks/measure.py local/mixed-10k.json --live --cpus 0,1,2,3
+```
+
+The script selects Standard, waits two seconds after discovery, samples the process tree during the call and reads retained memory two seconds later. Sampling pauses are 50 ms or 250 ms with affinity, plus collection time. Short peaks or processes can be missed. Compare metered batches against the planned count before using token totals. This script recreates the measurement procedure on the current code. The historical runs used experimental copies.
+
+[Windows memory data](windows-memory.json) lists four fresh servers followed by ten calls on one server. The 20-item run used the scheduler documents. Other inputs cycled the mixed rows. Memory is in MiB, interval in seconds and retained memory was sampled after two seconds. The original sample streams, initial small Windows trials, clone size and separate 18-call cleanup trace are unavailable as raw logs.
+
+## Benchmark runner
+
 The benchmark runner accepts a JSON array of classification examples. Each example has the same fields as `judge` plus an `expected` label. Only questions, texts and choices are sent for inference. The runner scores responses locally.
 
 From the repository root, check the example file without sending anything.
@@ -14,7 +83,7 @@ To run the examples through your current Codex login, add the live flag. This co
 npm run benchmark -- examples/questions.json --live
 ```
 
-The runner reports accuracy, elapsed time including startup, throughput, and metered tokens. Cached input tokens are a subset of input tokens. Missing or partial usage sets `meteringComplete` to false and totals to null. The three examples are a smoke test. Use a larger labeled sample to measure quality.
+The live JSON reports the configured cap (`workerLimit`), scheduled concurrency after splitting (`workers`), batch count (`scheduledRequests`), accuracy, elapsed time including startup, throughput, and metered tokens. Cached input tokens are a subset of input tokens. Missing or partial usage sets `meteringComplete` to false and totals to null. The three examples are a smoke test. Use a larger labeled sample to measure quality.
 
 
 ## Scheduler comparison
@@ -27,6 +96,8 @@ The [raw measurements](scheduler-results.json) cover three pairs of fresh proces
 | After | 5.12, 6.45, 4.90 | 5.49 | 60/60 | 97,972 | 155 |
 
 Elapsed time fell 54.5% for this workload. Repeated synthetic text tests scheduling and does little to measure reading comprehension. One additional end-to-end run scored 100/100 in 6.23 seconds on mixed examples and 791/1,000 in 19.18 seconds on the public set. The public workload uses ten workers under both policies.
+
+The scheduler harness always uses ten slots. For historical runs in a POSIX shell, set `export LUNA_MAX_WORKERS=10 LUNA_SERVICE_TIER=standard` before running either harness.
 
 Run `node benchmarks/scheduler.mjs documents before` and `node benchmarks/scheduler.mjs documents after` for offline plans. Append `--live` to each command for real inference. Run before/after, after/before, before/after in separate processes. Substitute `edge` to compare fixed and balanced 5,001-item splits, or `mixed` for the short control. The harness replays scheduling policies with the current engine.
 
@@ -86,20 +157,20 @@ Run the following from the project root.
 
 ```sh
 python benchmarks/sample.py local/osb
-npm run benchmark -- local/osb/public.json
+LUNA_MAX_WORKERS=10 LUNA_SERVICE_TIER=standard npm run benchmark -- local/osb/public.json
 ```
 
 After verifying the sample hash, the helper prints the archived Jev scores for those same rows. The generated input file excludes Jev predictions. Compare those counts with [the paired Lev trials](label-results.json). No API call is needed to verify the archived counts.
 
 The helper pins the exact upstream files by SHA-256 and rejects changes. It checks split order and label alignment. It draws 250 items per dataset using seed 20261216 and shuffles them together. Eligible rows have valid gold and both Jev prediction indices. These are the upstream classifier's predictions for bare and enriched labels. By default Lev receives only the question, text and bare label options. The reconstructed JSON used here has SHA-256 `998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000`.
 
-For live runs set `LUNA_SERVICE_TIER` to `standard` and append `--live` to the benchmark command. A historical 100-item batch once exceeded 90 seconds. Lev now allows 180 seconds for this size.
+For live runs keep both environment settings and append `--live` to the benchmark command. A historical 100-item batch once exceeded 90 seconds. Lev now allows 180 seconds for this size.
 
 To reproduce the paired comparison, save the [pinned upstream descriptions.py](https://raw.githubusercontent.com/zhlei07/open-system-one/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/descriptions.py) in `local/osb/`. The helper verifies its checksum and reads the data without executing the file.
 
 ```sh
 python benchmarks/sample.py local/osb local/osb/descriptions.py
-npm run benchmark -- local/osb/enriched.json
+LUNA_MAX_WORKERS=10 LUNA_SERVICE_TIER=standard npm run benchmark -- local/osb/enriched.json
 ```
 
 For live runs use `--live --by-question` after each JSON path, following the trial order above. This prints the questions as group names, so use it only with questions you are comfortable logging.

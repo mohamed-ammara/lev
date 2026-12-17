@@ -5,8 +5,10 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { batchFormat } from "../src/batch-format.mjs";
 import { bulk, schedule } from "../src/work-queue.mjs";
-import { adaptiveBulk, planBatch } from "../src/work-queue.mjs";
-import { workers } from "../src/engine.mjs";
+import { adaptiveBulk, planBatch, workerLimit } from "../src/work-queue.mjs";
+import { workerPool } from "../src/engine.mjs";
+const workers = workerPool(10);
+
 test("MCP handshake, tools and invalid inputs", async (t) => {
   const calls = [
     ["initialize", { protocolVersion: "2025-06-18" }],
@@ -167,6 +169,50 @@ test("Queue ordering, limits and error recovery", async () => {
   );
   assert.equal(drained, 3);
 });
+test("worker profiles and numeric caps reject invalid configuration", () => {
+  assert.equal(workerLimit(), 10);
+  for (let i = 1; i <= 50; i++) assert.equal(workerLimit(String(i)), i);
+  for (const value of [
+    "", "0", "-1", "1.5", "51", "1e1", " 5", "5 ", "constructor",
+    "01", "FAST", "TURBO", 2, ["fast"], null,
+  ])
+    assert.throws(() => workerLimit(value), /LUNA_MAX_WORKERS/);
+});
+
+test("worker caps preserve unique labels across waves, rounding and byte splits", async () => {
+  for (const [value, cap, n, active, expected] of [
+    ["1", 1, 10000, 1, 20],
+    ["standard", 10, 10000, 10, 20],
+    ["fast", 20, 10000, 20, 20],
+    ["turbo", 30, 10000, 30, 30],
+    ["maximum", 50, 10000, 50, 50],
+    ["50", 50, 1000, 40, 40],
+    ["7", 7, 20, 5, 5],
+    ["50", 50, 1251, 49, 49],
+    ["27", 27, 676, 26, 26],
+  ]) {
+    assert.equal(workerLimit(value), cap);
+    const items = Array.from({ length: n }, (_, i) => ({
+      question: "?", text: "x".repeat(n === 20 ? 30720 : 1),
+      choices: [String(i), "other"],
+    }));
+    let busy = 0, peak = 0, jobs = 0;
+    const pool = Array.from({ length: cap }, () => ({
+      async run(group) {
+        jobs++;
+        peak = Math.max(peak, ++busy);
+        await new Promise(resolve => setImmediate(resolve));
+        busy--;
+        return JSON.stringify(group.map(item => item.choices[0]));
+      },
+    }));
+    const labels = await adaptiveBulk(items, pool);
+    assert.deepEqual(labels, items.map(item => item.choices[0]));
+    assert.deepEqual([peak, jobs], [active, expected]);
+    if (n !== 20) assert.equal(planBatch(n, cap).count, active);
+  }
+});
+
 test("Adaptive sizing for 1 to 10,000 items", async () => {
   assert.equal(workers.length, 10);
   for (const invalid of [0, -1, 1.5, NaN, Infinity])
