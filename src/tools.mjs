@@ -28,28 +28,33 @@ function over(s, max) {
   return false;
 }
 export function validate(value) {
+  return validateItem(value, "");
+}
+
+// Never echo submitted keys or values in errors returned to MCP clients.
+function validateItem(value, prefix) {
+  function fail(reason) {
+    throw Error(prefix + reason);
+  }
+  function checkString(name, s, max, allowBlank = false) {
+    if (typeof s !== "string") fail(name + " must be a string");
+    if (!s.isWellFormed()) fail(name + " must be valid Unicode");
+    if (over(s, max)) fail(name + " must be at most " + max + " characters");
+    if (!allowBlank && !s.trim()) fail(name + " must not be blank");
+  }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw Error("Expected an item object");
+    fail("expected an item object");
   const { question, text, choices = ["yes", "no"], ...extra } = value;
-  if (
-    typeof question !== "string" ||
-    !question.isWellFormed() ||
-    over(question, 4096) ||
-    !question.trim() ||
-    typeof text !== "string" ||
-    !text.isWellFormed() ||
-    over(text, 32768) ||
-    Object.keys(extra).length ||
-    !Array.isArray(choices) ||
-    choices.length < 2 ||
-    choices.length > 100 ||
-    new Set(choices).size !== choices.length ||
-    choices.some(
-      (c) =>
-        typeof c !== "string" || !c.isWellFormed() || over(c, 256) || !c.trim(),
-    )
-  )
-    throw Error("Invalid question, text or choices");
+  if (Object.keys(extra).length)
+    fail("only question, text and choices are allowed");
+  checkString("question", question, 4096);
+  checkString("text", text, 32768, true);
+  if (!Array.isArray(choices)) fail("choices must be an array");
+  if (choices.length < 2 || choices.length > 100)
+    fail("choices must contain 2 to 100 labels");
+  for (const [i, choice] of choices.entries())
+    checkString("choices[" + i + "]", choice, 256);
+  if (new Set(choices).size !== choices.length) fail("choices must be unique");
   return { question, text, choices };
 }
 export const batch = {
@@ -74,11 +79,11 @@ export function validateItems(args) {
   if (
     !Array.isArray(args?.items) ||
     !args.items.length ||
-    args.items.length > 10000 ||
-    Object.keys(args).length !== 1
+    args.items.length > 10000
   )
-    throw Error("Expected 1 to 10000 items");
-  return args.items.map(validate);
+    throw Error("expected 1 to 10000 items");
+  if (Object.keys(args).length !== 1) throw Error("only the items field is allowed");
+  return Array.from(args.items, (item, i) => validateItem(item, "Item " + i + ": "));
 }
 for (const [entry, key, schema] of [
   [tool, "label", { type: "string" }],

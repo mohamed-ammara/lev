@@ -18,6 +18,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm run check:release
+      - run: node test/check-release.mjs
       - run: npm test
       - run: node src/cli.mjs --help
       - run: npm run benchmark -- examples/questions.json

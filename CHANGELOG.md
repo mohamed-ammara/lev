@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 - 2026-12-18
+
+- Report the failing field and zero-based item or choice index without exposing submitted data.
+- Add `lev --version` and `lev -v`. Omit empty environment settings from setup output.
+- Detect common Windows pnpm Codex installations without running shell scripts. Repeat discovery when an upgrade removes the cached entry point.
+- Scale worker timeouts gradually with batch size and encoded input bytes, from 90 seconds to five minutes.
+- Support running `node test/check-release.mjs` directly when npm is bundled with Node.js.
+
 ## 1.2.0 - 2026-12-17
 
 - On Windows, Lev can use the CLI bundled with Codex Desktop when no standalone CLI is available on PATH.

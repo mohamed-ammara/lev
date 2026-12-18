@@ -159,6 +159,24 @@ function isFile(path) {
   }
 }
 
+// Read only pnpm's relative package target. Never execute or expand a .cmd file.
+function pnpmCodex(dir) {
+  const shim = join(dir, "codex.cmd");
+  try {
+    const info = statSync(shim);
+    if (!info.isFile() || info.size > 65536) return;
+    const script = readFileSync(shim, "utf8").replaceAll("\\", "/");
+    const target = script.match(
+      /^\s*node\s+"%~dp0\/(global\/5(?:\/\.pnpm\/@openai\+codex@[\w.+-]+)?|\.\.\/global\/v11\/[a-f0-9]{64})\/node_modules\/@openai\/codex\/bin\/codex\.js"\s+%\*\s*$/im,
+    )?.[1];
+    if (!target || (target.startsWith("../") && !/[\\/]bin[\\/]*$/i.test(dir))) return;
+    const js = join(dir, target, "node_modules/@openai/codex/bin/codex.js");
+    if (isFile(js)) return js;
+  } catch {
+    // Missing or inaccessible shim. Keep searching PATH.
+  }
+}
+
 export async function windowsCodex(path, locate = desktopLocation) {
   for (const part of path.split(delimiter)) {
     const dir = part.trim().replace(/^"(.*)"$/, "$1");
@@ -168,6 +186,8 @@ export async function windowsCodex(path, locate = desktopLocation) {
     // Windows npm installs use a .cmd shim. Launch the JS entry directly.
     const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
     if (isFile(js)) return [process.execPath, [js]];
+    const pnpm = pnpmCodex(dir);
+    if (pnpm) return [process.execPath, [pnpm]];
   }
   const location = await locate();
   if (localPath(location)) {
@@ -182,10 +202,8 @@ let discovery, cachedCommand;
 export function codexCommand(signal) {
   signal?.throwIfAborted();
   if (process.platform !== "win32") return ["codex", []];
-  if (
-    cachedCommand &&
-    (cachedCommand[2] !== "Desktop" || isFile(cachedCommand[0]))
-  )
+  // npm and pnpm launch Node with a script that may disappear on upgrade.
+  if (cachedCommand && isFile(cachedCommand[1][0] ?? cachedCommand[0]))
     return cachedCommand;
   discovery ??= windowsCodex(process.env.PATH || "", () =>
     desktopLocation(signal),

@@ -55,6 +55,84 @@ function fixture(t) {
   return { root, home, file, run };
 }
 
+test("version flags report Lev without requiring valid settings", (t) => {
+  const { run } = fixture(t);
+  const { version } = JSON.parse(readFileSync(join(cwd, "package.json")));
+  for (const flag of ["--version", "-v"]) {
+    const r = run(flag, "", { LUNA_MAX_WORKERS: "invalid" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), version);
+  }
+  assert.match(run("-h").stdout, /--version/);
+});
+
+function installShim(dir, target) {
+  const relative = target + "/node_modules/@openai/codex/bin";
+  const bin = join(dir, relative);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  const js = join(bin, "codex.js");
+  const path = '"%~dp0\\' + relative.replaceAll("/", "\\") + '\\codex.js" %*';
+  const script = [
+    "@SETLOCAL",
+    '@IF EXIST "%~dp0\\node.exe" (',
+    '  "%~dp0\\node.exe"  ' + path,
+    ") ELSE (",
+    "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+    "  node  " + path,
+    ")",
+    "",
+  ].join("\r\n");
+  writeFileSync(join(dir, "codex.cmd"), script);
+  return { js, script };
+}
+
+test("Windows discovery resolves pnpm targets without invoking shims", async (t) => {
+  const { root } = fixture(t);
+  for (const target of [
+    "global/5",
+    "global/5/.pnpm/@openai+codex@0.179.0",
+    "../global/v11/" + "a".repeat(64),
+  ]) {
+    const dir = target.startsWith("../") ? join(root, "bin") : root;
+    const { js, script } = installShim(dir, target);
+    const shim = join(dir, "codex.cmd");
+    const lookup = () => windowsCodex(dir, () => undefined);
+    await assert.rejects(lookup(), /CLI not found/);
+    writeFileSync(js, "");
+    const unexpected = () => assert.fail("unexpected Desktop lookup");
+    assert.deepEqual(await windowsCodex(dir + "//", unexpected), [process.execPath, [js]]);
+    if (target.startsWith("../")) {
+      const other = join(root, "other");
+      installShim(other, target);
+      await assert.rejects(windowsCodex(other, () => undefined), /CLI not found/);
+    }
+    for (const bad of [
+      script.replaceAll("%*", "%* & echo bad"),
+      script.replaceAll("global", "other/../global"),
+      script + " ".repeat(65536),
+    ]) {
+      writeFileSync(shim, bad);
+      await assert.rejects(lookup(), /CLI not found/);
+    }
+  }
+});
+
+test("codex.exe takes precedence over npm, then pnpm in the same directory", async (t) => {
+  const { root } = fixture(t);
+  const { js } = installShim(root, "global/5");
+  writeFileSync(js, "");
+  const npm = join(root, "node_modules/@openai/codex/bin");
+  mkdirSync(npm, { recursive: true });
+  const entry = join(npm, "codex.js");
+  writeFileSync(entry, "");
+  const unexpected = () => assert.fail("unexpected Desktop lookup");
+  assert.deepEqual(await windowsCodex(root, unexpected), [process.execPath, [entry]]);
+  const exe = join(root, "codex.exe");
+  writeFileSync(exe, "");
+  assert.deepEqual(await windowsCodex(root, unexpected), [exe, []]);
+});
+
 test("Windows discovery prefers standalone and npm over Desktop", async (t) => {
   const { root } = fixture(t);
   const dir = join(root, "CLI folder");
@@ -118,6 +196,24 @@ test("Desktop requires the bundled executable inside an absolute package locatio
 });
 
 const windows = { skip: process.platform !== "win32" };
+
+test("rediscover a deleted pnpm script after an upgrade", windows, async (t) => {
+  const { root } = fixture(t);
+  const dir = join(root, "bin");
+  const { codexCommand } = await import("../src/config.mjs?upgrade");
+  const previous = process.env.PATH;
+  try {
+    process.env.PATH = dir;
+    for (const hash of ["a", "b"]) {
+      const { js } = installShim(dir, "../global/v11/" + hash.repeat(64));
+      writeFileSync(js, "");
+      assert.deepEqual(await codexCommand(), [process.execPath, [js]]);
+      rmSync(js);
+    }
+  } finally {
+    process.env.PATH = previous;
+  }
+});
 
 test(
   "Desktop query filters packages and sorts versions under constrained PowerShell",
@@ -330,7 +426,10 @@ test("setup preserves previous settings on failure, EOF or cancellation and supp
   }
   writeFileSync(file, "{");
   assert.match(run("doctor").stderr, /lev setup/);
-  assert.equal(run("setup", "\ninherit\ny\n").status, 0);
+  const inherited = run("setup", "\ninherit\ny\n");
+  assert.equal(inherited.status, 0, inherited.stderr);
+  const config = JSON.parse(inherited.stdout.slice(inherited.stdout.indexOf("{")));
+  assert.ok(!Object.hasOwn(config.mcpServers.lev, "env"));
   assert.deepEqual(JSON.parse(readFileSync(file)), {});
 });
 

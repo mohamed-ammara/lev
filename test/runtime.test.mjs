@@ -12,6 +12,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { adaptiveBulk, splitJobs } from "../src/work-queue.mjs";
 import { validate, validateItems } from "../src/tools.mjs";
+import { batchTimeout } from "../src/engine.mjs";
 import { saveSettings } from "../src/config.mjs";
 
 const args = ["--import", "./test/mock-codex.mjs", "src/lev.mjs"];
@@ -194,6 +195,77 @@ test(
     assert.deepEqual(trace, [root, root, root, root, home]);
   },
 );
+
+test("batch timeouts scale smoothly with item count and encoded bytes", () => {
+  assert.equal(batchTimeout(25, 1024), 90000);
+  assert.equal(batchTimeout(26, 1024), 91200);
+  assert.equal(batchTimeout(44, 1024), 112800);
+  assert.equal(batchTimeout(25, 68 * 1024), 135000);
+  assert.equal(batchTimeout(25, 128 * 1024), 180000);
+  assert.equal(batchTimeout(100, 8192), 180000);
+  assert.equal(batchTimeout(300, 8192), 180000);
+  assert.equal(batchTimeout(301, 8192), 180600);
+  assert.equal(batchTimeout(500, 128 * 1024), 300000);
+});
+
+test("worker timer uses UTF-8 bytes sent to Codex for multibyte input", (t) => {
+  const { run, env } = fixture(t, "timer-trace");
+  const { out } = run([call(1, "界".repeat(6000))]);
+  assert.ok(out[0].result.structuredContent);
+  const trace = readFileSync(env.TRACE, "utf8");
+  const [, delay, bytes] = /^timer (\d+)\nbytes (\d+)$/.exec(trace);
+  assert.ok(Number(bytes) >= 18000);
+  assert.equal(Number(delay), batchTimeout(1, Number(bytes)));
+});
+
+test("validation rejects extra keys, non-objects and sparse batches privately", () => {
+  const item = { question: "?", text: "" };
+  assert.throws(() => validate({ ...item, privateKey: "secret" }), {
+    message: "only question, text and choices are allowed",
+  });
+  assert.throws(() => validateItems({ items: [item], privateKey: "secret" }), {
+    message: "only the items field is allowed",
+  });
+  for (const items of [[item, null], [item, , item]]) {
+    assert.throws(() => validateItems({ items }), {
+      message: "Item 1: expected an item object",
+    });
+  }
+});
+
+test("validation identifies the failing field without echoing values", () => {
+  const item = { question: "?", text: "" };
+  for (const [change, reason] of [
+    [{ question: 1 }, /question must be a string/],
+    [{ question: "\ud800" }, /question must be valid Unicode/],
+    [{ question: "  " }, /question must not be blank/],
+    [{ question: "a".repeat(4097) }, /question.*4096/],
+    [{ text: null }, /text must be a string/],
+    [{ text: "\udfff" }, /text must be valid Unicode/],
+    [{ text: "a".repeat(32769) }, /text.*32768/],
+    [{ choices: "yes" }, /choices must be an array/],
+    [{ choices: ["yes"] }, /2 to 100/],
+    [{ choices: Array(101) }, /2 to 100/],
+    [{ choices: ["a", "a"] }, /choices must be unique/],
+    [{ choices: ["a", 1] }, /choices\[1\] must be a string/],
+    [{ choices: ["a", "\ud800"] }, /choices\[1\].*Unicode/],
+    [{ choices: ["a", " "] }, /choices\[1\].*blank/],
+    [{ choices: ["a", "😀".repeat(257)] }, /choices\[1\].*256/],
+  ]) assert.throws(() => validate({ ...item, ...change }), reason);
+});
+
+test("MCP reports zero-based batch indices before starting workers", (t) => {
+  const { env, run } = fixture(t, "trace");
+  const items = Array(500).fill({ question: "?", text: "private" });
+  items[347] = { ...items[0], choices: ["private", "private"] };
+  const { out, stderr } = run([
+    packet(1, "tools/call", { name: "batch_judge", arguments: { items } }),
+  ]);
+  assert.equal(out[0].result.isError, true);
+  assert.equal(out[0].result.content[0].text, "Item 347: choices must be unique");
+  assert.doesNotMatch(JSON.stringify(out) + stderr, /private/);
+  assert.ok(!existsSync(env.TRACE));
+});
 
 test("text, batch, enum and encoded size limits", () => {
   assert.throws(() => validate({ question: "?", text: "a".repeat(32769) }));

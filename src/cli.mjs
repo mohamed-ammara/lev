@@ -13,6 +13,7 @@ import {
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
 import { workerLimit } from "./work-queue.mjs";
+import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
   const [command, args, source] = await codexCommand();
@@ -91,8 +92,8 @@ async function setup(limit) {
     const entry = {
       command: process.execPath,
       args: [fileURLToPath(new URL("./lev.mjs", import.meta.url))],
-      env,
     };
+    if (Object.values(env).some((value) => value !== undefined)) entry.env = env;
     console.log(
       "Saved. Merge this entry into your MCP client configuration and restart the client.",
     );
@@ -116,10 +117,17 @@ try {
     case "setup":
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
+    case "--version":
+    case "-v":
+      console.log(version);
+      break;
     case "--help":
     case "-h":
       console.log(
-        "lev [serve]    Start the stdio MCP server\nlev doctor     Check Codex, ChatGPT login and Luna Low availability\nlev setup      Select a profile and service tier, then print MCP configuration",
+        "lev [serve]        Start the stdio MCP server\n" +
+          "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
+          "lev setup          Select a profile and service tier, then print MCP configuration\n" +
+          "lev --version, -v  Print the Lev version",
       );
       break;
     default:

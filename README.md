@@ -147,13 +147,15 @@ The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) repo
 2. From the downloaded project directory, run `npm run setup`. Press Enter to follow your usual Codex login and Enter again for standard service. Type `y` to save after the checks pass.
 3. Use the printed settings to [configure your MCP client](#manual-configuration) and restart it. Keep the project directory in place because the entry uses absolute paths.
 
-Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model listing. This check sends no judgment and cannot guarantee a live request will succeed. For a shell shortcut, optionally run `npm link` from the checkout to make `lev setup`, `lev doctor` and `lev serve` available.
+Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model listing. This check sends no judgment and cannot guarantee a live request will succeed. For a shell shortcut, optionally run `npm link` from the checkout to make `lev setup`, `lev doctor` and `lev serve` available. Check the installed Lev version with `lev --version` or `lev -v`.
 
 ### Windows Desktop detection
 
-Lev checks for a standalone Codex executable or npm installation on `PATH` first. If neither is present, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
+Lev searches Windows `PATH` in order for `codex.exe` (including executable shims), npm's Codex entry point or a recognized pnpm global installation. Lev reads the package path from recognized pnpm 10–12 global layouts without running `.cmd` scripts. If your pnpm or Volta setup uses a different layout and detection fails, install the standalone CLI or use Codex Desktop.
 
-Lev checks the cached Desktop path before starting a worker and repeats discovery if the file disappears. Restart Lev if an update interrupts a request. If Windows blocks package discovery or the app lacks a compatible CLI, install the standalone CLI. On macOS and Linux, Lev still requires `codex` on `PATH`.
+If no supported CLI is on `PATH`, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
+
+Lev checks the cached executable or JavaScript entry point before starting a worker and repeats discovery if an update removes it. Restart Lev if an update interrupts a request. If Windows blocks package discovery or the app lacks a compatible CLI, install the standalone CLI. On macOS and Linux, Lev still requires `codex` on `PATH`.
 
 ### Choosing a Codex account
 
@@ -227,11 +229,13 @@ With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
+Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
+
 Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls totaling 16 MiB and rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. An abrupt process kill bypasses cleanup.
 
-Workers time out after 90 seconds for up to 25 items, then 180–300 seconds depending on batch size. Increasing concurrency can therefore shorten the timeout per batch. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
+Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded input. The timeout increases gradually with item count or input size, reaching 180 seconds at 100 items or 128 KiB, whichever comes first. Above 300 items, the allowance is 0.6 seconds per item, up to 300 seconds. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
 
 ## Configuration and privacy
 

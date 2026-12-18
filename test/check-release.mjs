@@ -1,7 +1,8 @@
 import { batchFormat } from "../src/batch-format.mjs";
 import { planBatch, splitJobs } from "../src/work-queue.mjs";
 import { validateItems } from "../src/tools.mjs";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
@@ -73,10 +74,33 @@ const memory = JSON.parse(readFileSync("benchmarks/windows-memory.json"));
 assert.equal(memory.slice(0, 4).reduce((n, r) => n + r.correct, 0), 17520);
 assert.equal(memory.slice(4).reduce((n, r) => n + r.correct, 0), 996);
 console.log("Verified measurement totals and distinct synthetic payloads");
+// Direct Node invocations don't inherit npm_execpath. Prefer the npm bundled
+// with this Node installation over invoking a shell or a Windows shim.
+function bundledNpm() {
+  const bins = new Set([dirname(process.execPath)]);
+  try {
+    bins.add(dirname(realpathSync(process.execPath)));
+  } catch {
+    // The original executable path may still have an adjacent npm.
+  }
+  for (const bin of bins) {
+    const cli = [
+      resolve(bin, "node_modules/npm/bin/npm-cli.js"),
+      resolve(bin, "../lib/node_modules/npm/bin/npm-cli.js"),
+      resolve(bin, "../share/nodejs/npm/bin/npm-cli.js"),
+    ].find(existsSync);
+    if (cli) return cli;
+  }
+}
+const npm = process.env.npm_execpath || bundledNpm();
+if (!npm) {
+  console.error("Run npm run check:release (npm.cmd run check:release on Windows).");
+  process.exit(1);
+}
 const report = JSON.parse(
   execFileSync(
     process.execPath,
-    [process.env.npm_execpath, "pack", "--dry-run", "--json"],
+    [npm, "pack", "--dry-run", "--json"],
     { encoding: "utf8" },
   ),
 );

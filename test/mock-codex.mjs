@@ -116,6 +116,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
       console.log(JSON.stringify({ id, result }));
       if (method === "turn/start") {
+        if (mode === "timer-trace")
+          appendFileSync(process.env.TRACE, "bytes " + Buffer.byteLength(params.input[0].text));
         const { questions, choices } = JSON.parse(params.input[0].text);
         const flag = questions.q0.text;
         if (flag === "crash") process.exit(1);
@@ -197,6 +199,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       throw Object.assign(Error("missing"), { code: "ENOENT" });
     return args.includes("--version") ? "codex-cli test" : '{"models":[]}';
   };
+  if (mode === "timer-trace") {
+    const original = setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      if (ms >= 90000) appendFileSync(process.env.TRACE, "timer " + ms + "\n");
+      return original(fn, ms, ...args);
+    };
+  }
   if (mode === "timeout") {
     const original = setTimeout;
     globalThis.setTimeout = (fn, ms, ...args) =>
