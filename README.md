@@ -147,6 +147,8 @@ The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) repo
 2. From the downloaded project directory, run `npm run setup`. Press Enter to follow your usual Codex login and Enter again for standard service. Type `y` to save after the checks pass.
 3. Use the printed settings to [configure your MCP client](#manual-configuration) and restart it. Keep the project directory in place because the entry uses absolute paths.
 
+If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm` for these commands.
+
 Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model listing. This check sends no judgment and cannot guarantee a live request will succeed. For a shell shortcut, optionally run `npm link` from the checkout to make `lev setup`, `lev doctor` and `lev serve` available. Check the installed Lev version with `lev --version` or `lev -v`.
 
 ### Windows Desktop detection
@@ -155,13 +157,13 @@ Lev searches Windows `PATH` in order for `codex.exe` (including executable shims
 
 If no supported CLI is on `PATH`, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
 
-Lev checks the cached executable or JavaScript entry point before starting a worker and repeats discovery if an update removes it. Restart Lev if an update interrupts a request. If Windows blocks package discovery or the app lacks a compatible CLI, install the standalone CLI. On macOS and Linux, Lev still requires `codex` on `PATH`.
+Lev checks the cached executable or JavaScript entry point before starting a worker and repeats discovery if an update removes it. Restart Lev if an update interrupts a request. If Windows blocks package discovery or the app lacks a compatible CLI, install the standalone CLI. On macOS and Linux, put the executable `codex` in an absolute directory on `PATH`. Lev ignores empty and relative entries and reuses the resolved executable across working directories.
 
 ### Choosing a Codex account
 
 Lev uses your own Codex login. Setup lists candidate directories such as `~/.codex`, `~/.codex2` and `~/.codex-work`. Pick one or type an absolute directory to pin a profile. Only the selected profile is checked. Desktop detection leaves profile selection unchanged. For the default profile, sign in to Codex Desktop on Windows. For a custom profile that needs a login, set `CODEX_HOME` to that directory in your shell, run `codex login` with ChatGPT, then rerun setup. API-key-only logins are unsupported.
 
-Setup saves only explicit profile and tier choices to `~/.lev/config.json`. It leaves sign-in and client configuration to you. **Environment variables take precedence over saved preferences**, followed by Codex defaults. A client may inherit different variables from your shell. If you change profiles, replace any pinned values in the client's entry and restart it. Choose option 1 and tier `inherit` to clear saved overrides.
+Setup saves only explicit profile and tier choices to `~/.lev/config.json`. The only supported keys are `home` and `tier`. Unknown keys stop the call so a typo cannot silently select the default account. Run `lev setup` to repair the file. Setup leaves sign-in and client configuration to you. **Environment variables take precedence over saved preferences**, followed by Codex defaults. A client may inherit different variables from your shell. If you change profiles, replace any pinned values in the client's entry and restart it. Choose option 1 and tier `inherit` to clear saved overrides.
 
 ### Manual configuration
 
@@ -223,9 +225,9 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 ## How batching works
 
-Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. All items use the same general instructions. Include any task-specific criteria directly in the question.
+Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.
 
-With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. A single item that exceeds these budgets is rejected before any inference.
+With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
@@ -233,7 +235,7 @@ Batch validation errors use zero-based item and choice indices. For example, `It
 
 Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls totaling 16 MiB and rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
 
-Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. An abrupt process kill bypasses cleanup.
+Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. Lev waits up to two seconds for a retiring worker to release its pipes. Detached descendants can outlive the launcher. An abrupt process kill bypasses cleanup.
 
 Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded input. The timeout increases gradually with item count or input size, reaching 180 seconds at 100 items or 128 KiB, whichever comes first. Above 300 items, the allowance is 0.6 seconds per item, up to 300 seconds. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
 
@@ -244,11 +246,11 @@ Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded 
 | `CODEX_HOME` | Inherits the client's Codex profile. Set an absolute directory to select a specific profile. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
-| `LUNA_METER` | Set to `1` to write per-request token counts and tier to stderr. Leave unset to disable. |
+| `LUNA_METER` | Set to `1` to write validated token counts and tier to stderr for each metered batch. Missing or invalid records are omitted. Leave unset to disable. |
 
 Lev sends your text, questions and choices to OpenAI through Codex. Live calls consume account usage. Use only data you have permission to send. Keep credentials out of MCP configuration and Git. Workers use read-only temporary workspaces and request low reasoning effort.
 
-Lev uses the experimental Codex app-server interface. It reads the bundled model catalog once per active profile and uses a temporary catalog to disable code-only tooling when needed. It leaves the installed catalog unchanged. Development used Codex CLI 0.178.0 on Windows. CLI changes may affect compatibility. Lev is an independent project.
+Lev uses the experimental Codex app-server interface. It reads the bundled model catalog once per active profile and uses a temporary catalog to disable code-only tooling when needed. It leaves the installed catalog unchanged. Before sending input, Lev checks the reported thread ID, OpenAI provider, model, approval policy and read-only sandbox. Lev accepts a matching turn's answer only after completion. It rejects duplicate answer keys and ignores commentary. Tool restrictions depend on Codex honoring the requested settings. Development used Codex CLI 0.178.0 and 0.179.0 on Windows. CLI changes may affect compatibility. Lev is an independent project.
 
 ## Development
 

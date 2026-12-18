@@ -1,4 +1,4 @@
-import { adaptiveBulk, workerLimit } from "./work-queue.mjs";
+import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, missingCLI, discoveryFailed } from "./config.mjs";
 import { version } from "./version.mjs";
@@ -61,6 +61,10 @@ function publicError(e, home) {
       discoveryFailed,
       "Luna timed out",
       "Invalid batch JSON",
+      "Invalid batch answer",
+      "Invalid Codex response",
+      "Unexpected Codex worker settings",
+      "Codex worker stream failed",
       "Invalid batch answer count",
       "Unexpected service tier",
       "Invalid Codex completion",
@@ -71,8 +75,6 @@ function publicError(e, home) {
     ].includes(message)
   )
     return message;
-  if (/^Item \d+ exceeds the encoded text or choice budget$/.test(message))
-    return message;
   return "Judgment failed. Check your profile and run lev doctor.";
 }
 
@@ -81,14 +83,20 @@ function enqueue(id, params, bytes) {
   if (pending.size >= 32 || queuedBytes + bytes > 2 * MAX_FRAME)
     return error(id, -32000, "Lev queue full. Retry later.");
   const many = params.name === batch.name;
-  let items, config;
+  let jobs, config;
   try {
-    items = many
+    const items = many
       ? validateItems(params.arguments)
       : [validate(params.arguments)];
     checkOutput(items);
+    jobs = planJobs(items, workers.length);
   } catch (e) {
-    return failure(id, e.message);
+    return failure(
+      id,
+      many
+        ? e.message
+        : e.message.replace(/^Item 0 exceeds /, "Input exceeds "),
+    );
   }
   try {
     config = settings();
@@ -103,7 +111,7 @@ function enqueue(id, params, bytes) {
     id,
     bytes,
     many,
-    items,
+    jobs,
     config,
     progressToken,
     controller: new AbortController(),
@@ -127,13 +135,13 @@ function cancel(id) {
 async function runQueue() {
   while (pending.size && !stopping) {
     active = pending.values().next().value;
-    const { id, many, items, config, progressToken, controller } = active;
+    const { id, many, jobs, config, progressToken, controller } = active;
     const { signal } = controller;
     try {
       if (signal.aborted) return;
       selectProfile(config);
       signal.addEventListener("abort", close, { once: true });
-      const labels = await adaptiveBulk(items, workers, {
+      const labels = await runJobs(jobs, workers, {
         config,
         signal,
         progress: identifier(progressToken)
@@ -255,8 +263,9 @@ try {
   // Piped callers close stdin after submitting a complete set of requests.
   await queue;
 } catch {
+  // Destroying stdin during deliberate shutdown can end the iterator early.
+  if (!stopping) process.exitCode = 1;
   shutdown();
-  process.exitCode = 1;
 } finally {
   close();
 }

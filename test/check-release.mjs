@@ -92,7 +92,8 @@ function bundledNpm() {
     if (cli) return cli;
   }
 }
-const npm = process.env.npm_execpath || bundledNpm();
+const launcher = process.env.npm_execpath;
+const npm = /(?:^|[\\/])npm-cli\.js$/i.test(launcher) ? launcher : bundledNpm();
 if (!npm) {
   console.error("Run npm run check:release (npm.cmd run check:release on Windows).");
   process.exit(1);

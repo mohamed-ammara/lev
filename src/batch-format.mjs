@@ -29,6 +29,7 @@ export function batchFormat(items) {
       $defs: definitions,
     },
     decode(raw) {
+      if (typeof raw !== "string") throw Error("Invalid batch JSON");
       let obj;
       try {
         obj = JSON.parse(raw);
@@ -42,10 +43,21 @@ export function batchFormat(items) {
         Object.keys(obj).length !== required.length
       )
         throw Error("Invalid batch answer count");
+      // A valid answer is a flat object of strings. JSON.parse collapses
+      // duplicate keys, so count members in the original JSON as well.
+      let quoted = false,
+        members = 0;
+      for (let i = 0; i < raw.length; i++) {
+        if (quoted && raw[i] === "\\") i++;
+        else if (raw[i] === '"') quoted = !quoted;
+        else if (!quoted && raw[i] === ":") members++;
+      }
+      if (members !== required.length)
+        throw Error("Invalid batch answer count");
       return JSON.stringify(
         required.map((key, i) => {
           if (!Object.hasOwn(obj, key) || !items[i].choices.includes(obj[key]))
-            throw Error("Missing or invalid answer for " + key);
+            throw Error("Invalid batch answer");
           return obj[key];
         }),
       );

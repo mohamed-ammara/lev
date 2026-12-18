@@ -4,49 +4,72 @@ import { fileURLToPath } from "node:url";
 
 import { MAX_FRAME, checkOutput } from "../src/limits.mjs";
 import { validateItems } from "../src/tools.mjs";
-import { workerLimit, splitJobs, planBatch } from "../src/work-queue.mjs";
+import { workerLimit, planJobs } from "../src/work-queue.mjs";
 import { version } from "../src/version.mjs";
 
 function main() {
   const limit = workerLimit(process.env.LUNA_MAX_WORKERS);
   const [file, flag, breakdown, ...extra] = process.argv.slice(2);
+  const planning = file === "-" && flag === "--plan" && !breakdown;
   if (
     !file ||
     extra.length ||
-    (flag && flag !== "--live") ||
+    (flag && flag !== "--live" && !planning) ||
     (breakdown && breakdown !== "--by-question")
   )
     throw Error(
       "Usage: npm run benchmark -- file.json [--live [--by-question]]",
     );
-  const rows = JSON.parse(readFileSync(file, "utf8"));
+  let rows;
+  try {
+    const raw = readFileSync(planning ? 0 : file);
+    rows = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+  } catch {
+    throw Error("Cannot read dataset. Supply a valid UTF-8 JSON file.");
+  }
   if (!Array.isArray(rows) || !rows.length)
     throw Error("Provide a nonempty JSON array");
   const items = validateItems({
-    items: rows.map(({ expected, ...item }) => item),
+    items: rows.map((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+      const { expected, ...item } = row;
+      return item;
+    }),
   });
   for (const [i, item] of items.entries()) {
     if (!item.choices.includes(rows[i].expected))
       throw Error("Invalid expected label at index " + i);
   }
-  const jobs = splitJobs(items, planBatch(items.length, limit).batchSize, true);
+  const jobs = planJobs(items, limit);
   checkOutput(items);
-  if (Buffer.byteLength(JSON.stringify(items)) + 128 > MAX_FRAME)
-    throw Error("Split input into smaller calls");
-  if (!flag) {
-    console.log(
-      "Loaded",
-      items.length,
-      "items. Add --live to send questions to Codex.",
-    );
-    process.exit(0);
-  }
   const request = {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
     params: { name: "batch_judge", arguments: { items } },
   };
+  const frame = JSON.stringify(request);
+  if (Buffer.byteLength(frame) > MAX_FRAME)
+    throw Error("Split input into smaller calls");
+  // Internal stdin bridge for measure.py. Reuse this exact validated frame.
+  if (planning) {
+    console.log(
+      JSON.stringify({
+        batches: jobs.length,
+        frame,
+        expected: rows.map((row) => row.expected),
+      }),
+    );
+    return;
+  }
+  if (!flag) {
+    console.log(
+      "Loaded",
+      items.length,
+      "items. Add --live to send questions to Codex.",
+    );
+    return;
+  }
   const start = performance.now();
   const { stdout, stderr, status, error } = spawnSync(
     process.execPath,
@@ -101,16 +124,24 @@ function main() {
   const usage = stderr
     .split(/\r?\n/)
     .filter((l) => l.startsWith('{"input_tokens"'))
-    .map((l) => JSON.parse(l));
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    });
+  const keys = ["input_tokens", "cached_input_tokens", "output_tokens"];
+  const total = (key) => usage.reduce((n, u) => n + u[key], 0);
   const meteringComplete =
     usage.length === jobs.length &&
-    usage.every((u) =>
-      ["input_tokens", "cached_input_tokens", "output_tokens"].every((k) =>
-        Number.isSafeInteger(u[k]),
-      ),
-    );
-  const sum = (key) =>
-    meteringComplete ? usage.reduce((n, item) => n + item[key], 0) : null;
+    usage.every(
+      (u) =>
+        keys.every((k) => Number.isSafeInteger(u?.[k]) && u[k] >= 0) &&
+        u.cached_input_tokens <= u.input_tokens,
+    ) &&
+    keys.every((k) => Number.isSafeInteger(total(k)));
+  const sum = (key) => (meteringComplete ? total(key) : null);
   console.log(
     JSON.stringify(
       {

@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join, isAbsolute, resolve, delimiter } from "node:path";
 import {
+  accessSync,
+  constants,
   readFileSync,
   readdirSync,
   statSync,
@@ -14,6 +16,23 @@ import { randomUUID } from "node:crypto";
 
 export const settingsPath = join(homedir(), ".lev", "config.json");
 export const model = "gpt-6-luna";
+export function environment(home) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env))
+    if (
+      /^(OPENAI_|CODEX_API_KEY|CODEX_THREAD_ID|T3CODE_|CODEX_HOME$)/i.test(key)
+    )
+      delete env[key];
+  if (process.platform !== "win32" && env.PATH)
+    env.PATH = env.PATH.split(":").filter(isAbsolute).join(":");
+  if (home) env.CODEX_HOME = home;
+  return env;
+}
+
+export function profileKey(path) {
+  const absolute = resolve(path);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
 export function profiles(home = homedir(), current = process.env.CODEX_HOME) {
   let entries;
   try {
@@ -35,7 +54,19 @@ export function profiles(home = homedir(), current = process.env.CODEX_HOME) {
     })
     .map((e) => join(home, e.name))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  return [...new Set([current && resolve(current), ...names].filter(Boolean))];
+  const paths = new Map();
+  for (const dir of names) paths.set(profileKey(dir), dir);
+  if (current && isAbsolute(current)) {
+    try {
+      if (statSync(current).isDirectory()) {
+        paths.delete(profileKey(current));
+        return [resolve(current), ...paths.values()];
+      }
+    } catch {
+      // Missing or inaccessible profiles are never offered as choices.
+    }
+  }
+  return [...paths.values()];
 }
 export function settings(env = process.env, file = settingsPath) {
   let saved = {};
@@ -48,6 +79,7 @@ export function settings(env = process.env, file = settingsPath) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved))
     throw Error("Invalid Lev configuration. Run lev setup.");
   if (
+    Object.keys(saved).some((key) => key !== "home" && key !== "tier") ||
     ("home" in saved &&
       (typeof saved.home !== "string" || !isAbsolute(saved.home))) ||
     ("tier" in saved && !["standard", "priority"].includes(saved.tier))
@@ -61,6 +93,7 @@ export function validate(home, tier) {
   if (
     home &&
     (typeof home !== "string" ||
+      home.includes("\0") ||
       !isAbsolute(home) ||
       (process.platform === "win32" && /^[\\/](?![\\/])/.test(home)) ||
       !statSync(home, { throwIfNoEntry: false })?.isDirectory())
@@ -111,7 +144,7 @@ function localPath(path) {
 export const discoveryFailed =
   "Windows could not check Codex Desktop. Retry lev doctor or install @openai/codex on PATH.";
 
-function desktopLocation(signal) {
+function desktopLocation(signal, home) {
   const root = process.env.SystemRoot;
   if (!localPath(root)) return;
   const powershell = join(
@@ -134,6 +167,7 @@ function desktopLocation(signal) {
         desktopQuery,
       ],
       {
+        env: environment(home),
         windowsHide: true,
         timeout: 10000,
         maxBuffer: 8192,
@@ -167,9 +201,10 @@ function pnpmCodex(dir) {
     if (!info.isFile() || info.size > 65536) return;
     const script = readFileSync(shim, "utf8").replaceAll("\\", "/");
     const target = script.match(
-      /^\s*node\s+"%~dp0\/(global\/5(?:\/\.pnpm\/@openai\+codex@[\w.+-]+)?|\.\.\/global\/v11\/[a-f0-9]{64})\/node_modules\/@openai\/codex\/bin\/codex\.js"\s+%\*\s*$/im,
+      /^\s*node\s+"%~dp0\/(global\/5(?:\/(?:node_modules\/)?\.pnpm\/@openai\+codex@[\w.+@-]+)?|\.\.\/global\/v11\/[a-f0-9]{64})\/node_modules\/@openai\/codex\/bin\/codex\.js"\s+%\*\s*$/im,
     )?.[1];
-    if (!target || (target.startsWith("../") && !/[\\/]bin[\\/]*$/i.test(dir))) return;
+    if (!target || (target.startsWith("../") && !/[\\/]bin[\\/]*$/i.test(dir)))
+      return;
     const js = join(dir, target, "node_modules/@openai/codex/bin/codex.js");
     if (isFile(js)) return js;
   } catch {
@@ -197,16 +232,33 @@ export async function windowsCodex(path, locate = desktopLocation) {
   throw Error(missingCLI);
 }
 
+// Ignore relative PATH entries: workers change directory before execution.
+export function posixCodex(path) {
+  for (const dir of path.split(":")) {
+    if (!dir.startsWith("/")) continue;
+    const exe = join(dir, "codex");
+    if (!isFile(exe)) continue;
+    try {
+      accessSync(exe, constants.X_OK);
+      return [exe, []];
+    } catch {
+      // Continue to the next executable on PATH.
+    }
+  }
+  throw Error(missingCLI);
+}
+
 // Lev serializes MCP calls. All workers in one call share its abort signal.
 let discovery, cachedCommand;
-export function codexCommand(signal) {
+export function codexCommand(signal, home) {
   signal?.throwIfAborted();
-  if (process.platform !== "win32") return ["codex", []];
   // npm and pnpm launch Node with a script that may disappear on upgrade.
   if (cachedCommand && isFile(cachedCommand[1][0] ?? cachedCommand[0]))
     return cachedCommand;
+  if (process.platform !== "win32")
+    return (cachedCommand = posixCodex(process.env.PATH || ""));
   discovery ??= windowsCodex(process.env.PATH || "", () =>
-    desktopLocation(signal),
+    desktopLocation(signal, home),
   )
     .then((command) => {
       signal?.throwIfAborted();
@@ -234,13 +286,16 @@ export const missingCLI =
   "Codex CLI not found. Install @openai/codex on PATH" +
   (process.platform === "win32" ? " or install/update Codex Desktop" : "") +
   ", then run lev doctor.";
+export function authenticationFailure(message) {
+  return (
+    typeof message === "string" &&
+    /\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[: =]+401\b|unauthenticated|unauthorized|sign.in required|login required|not logged in|not authenticated|refresh.token|expired token|authentication failed/i.test(
+      message,
+    )
+  );
+}
 export function diagnosticError(e, home) {
   if (e.code === "ENOENT") return Error(missingCLI);
-  if (
-    /\b401\b|unauthenticated|unauthorized|sign.in required|login required|not logged in|not authenticated|refresh.token|expired token|authentication failed/i.test(
-      e.message,
-    )
-  )
-    return loginError(home);
+  if (authenticationFailure(e.message)) return loginError(home);
   return e;
 }

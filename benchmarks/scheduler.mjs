@@ -76,10 +76,14 @@ try {
       Number.isSafeInteger(r.usage?.[k]),
     ),
   ).length;
+  const total = (key) => records.reduce((n, r) => n + r.usage[key], 0);
   const meteringComplete =
-    records.length === jobs.length && meteredRequests === jobs.length;
-  const sum = (k) =>
-    meteringComplete ? records.reduce((n, r) => n + r.usage[k], 0) : null;
+    records.length === jobs.length &&
+    meteredRequests === jobs.length &&
+    ["inputTokens", "cachedInputTokens", "outputTokens"].every((key) =>
+      Number.isSafeInteger(total(key)),
+    );
+  const sum = (key) => (meteringComplete ? total(key) : null);
   console.log(
     JSON.stringify({
       ...summary,

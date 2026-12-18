@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { frames, MAX_FRAME, checkOutput } from "../src/limits.mjs";
@@ -77,6 +77,38 @@ test("invalid requests and parameters return protocol errors without stack trace
   );
 });
 
+test("protocol negotiation, duplicate IDs and encoded budgets at admission", (t) => {
+  const { env, run } = fixture(t);
+  for (const protocolVersion of ["2025-11-25", "2024-11-05"]) {
+    const input = lines([
+      { ...hello, params: { ...hello.params, protocolVersion } },
+    ]);
+    const r = spawnSync(process.execPath, args, {
+      cwd,
+      env,
+      input,
+      encoding: "utf8",
+    });
+    assert.equal(JSON.parse(r.stdout).result.protocolVersion, "2025-11-25");
+  }
+  const { out } = run([
+    call(1, "slow"),
+    call(1, "duplicate"),
+    packet("x".repeat(257), "ping"),
+    call(2, "\0".repeat(32768)),
+    packet(3, "ping"),
+  ]);
+  assert.deepEqual(
+    out.map((r) => r.id),
+    [null, null, 2, 3, 1],
+  );
+  assert.deepEqual(
+    out.slice(0, 2).map((r) => r.error.code),
+    [-32600, -32600],
+  );
+  assert.match(out[2].result.content[0].text, /^Input exceeds the encoded/);
+});
+
 test("one catalog lookup across workers, structured labels, progress and metering", (t) => {
   const { env, run } = fixture(t, "trace");
   const items = Array(26).fill({ question: "?", text: "sample" });
@@ -104,6 +136,13 @@ for (const [flag, pattern] of [
   ["bad", /Invalid batch JSON/],
   ["malformed", /Invalid Codex completion/],
   ["hang", /timed out/],
+  ["missing-params", /Invalid Codex response/],
+  ["invalid-utf8", /Invalid Codex response/],
+  ["array", /Invalid Codex response/],
+  ["commentary", /Invalid batch answer/],
+  ["invalid-label", /Invalid batch answer/],
+  ["wrong-key", /Invalid batch answer/],
+  ["duplicate", /Invalid batch answer count/],
 ]) {
   test("worker recovers after " + flag, (t) => {
     const { out } = fixture(t, flag === "hang" ? "timeout" : "ok").run([
@@ -114,6 +153,85 @@ for (const [flag, pattern] of [
     assert.equal(out[1].result.structuredContent.label, "yes");
   });
 }
+test("worker stream failures affect one call and leave the queue usable", (t) => {
+  for (const stream of ["stdin", "stdout", "stderr"]) {
+    const { out, stderr } = fixture(t, stream).run([
+      call(1, "hang"),
+      call(2, "ok"),
+    ]);
+    assert.equal(out[0].result.content[0].text, "Codex worker stream failed");
+    assert.equal(out[1].result.structuredContent.label, "yes");
+    assert.doesNotMatch(stderr, /private/);
+  }
+});
+
+test("replacement does not wait indefinitely for inherited pipes", (t) => {
+  const { run, env } = fixture(t, "ok");
+  const { out } = run([call(1, "hold-pipes"), call(2, "ok")]);
+  assert.equal(out[0].result.isError, true);
+  assert.equal(out[1].result.structuredContent.label, "yes");
+  // The detached fixture self-terminates. It must still be alive at handoff.
+  process.kill(Number(readFileSync(env.TRACE)), 0);
+});
+
+test("validate thread settings before sending data and reject missing turn IDs", (t) => {
+  for (const mode of ["thread-id", "turn-id", "provider", "sandbox"]) {
+    const { env, run } = fixture(t, mode);
+    const { out } = run([call(1, "private")]);
+    assert.match(
+      out[0].result.content[0].text,
+      /Invalid Codex response|Unexpected Codex worker settings/,
+    );
+    assert.ok(!existsSync(env.TRACE));
+  }
+});
+
+test("only the acknowledged turn's final answer counts, even across early or late events", (t) => {
+  for (const mode of [
+    "other-turn",
+    "early",
+    "late",
+    "ordinary",
+    "server-rpc",
+  ]) {
+    const { env, run } = fixture(t, mode);
+    const { out } = run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes", mode);
+    if (mode === "server-rpc")
+      assert.equal(readFileSync(env.TRACE, "utf8"), "disabled");
+  }
+});
+
+test("worker telemetry omits invalid values and impossible counts", (t) => {
+  for (const mode of ["secret", "excess", "partial", "tier-secret"]) {
+    const { env, run } = fixture(t, mode);
+    env.LUNA_SERVICE_TIER = "";
+    const { out, stderr } = run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes");
+    assert.equal(stderr, "");
+  }
+});
+
+test("relative temporary paths and equals signs preserve the catalog location", (t) => {
+  const { root, env, run } = fixture(t, "trace");
+  const temp = join(
+    root,
+    process.platform === "win32" ? "tmp=profile" : "tmp=profile\\test",
+  );
+  mkdirSync(temp);
+  env.TEMP = env.TMP = env.TMPDIR = relative(cwd, temp) || temp;
+  const { out } = run([call(1, "ok")]);
+  assert.equal(out[0].result.structuredContent.label, "yes");
+});
+
+test("shutdown handles termination signals and output errors during a call", (t) => {
+  for (const mode of ["SIGINT", "SIGTERM", "EPIPE"]) {
+    const { out, stderr } = fixture(t, mode).run([call(1, "hang")]);
+    assert.equal(out.length, 0);
+    assert.equal(stderr, "");
+  }
+});
+
 test("tier mismatch fails closed and unsubscribe errors preserve valid answers", (t) => {
   const { run } = fixture(t, "wrong");
   assert.match(run([call(1, "ok")]).out[0].result.content[0].text, /tier/);
@@ -226,7 +344,10 @@ test("validation rejects extra keys, non-objects and sparse batches privately", 
   assert.throws(() => validateItems({ items: [item], privateKey: "secret" }), {
     message: "only the items field is allowed",
   });
-  for (const items of [[item, null], [item, , item]]) {
+  for (const items of [
+    [item, null],
+    [item, , item],
+  ]) {
     assert.throws(() => validateItems({ items }), {
       message: "Item 1: expected an item object",
     });
@@ -251,7 +372,8 @@ test("validation identifies the failing field without echoing values", () => {
     [{ choices: ["a", "\ud800"] }, /choices\[1\].*Unicode/],
     [{ choices: ["a", " "] }, /choices\[1\].*blank/],
     [{ choices: ["a", "😀".repeat(257)] }, /choices\[1\].*256/],
-  ]) assert.throws(() => validate({ ...item, ...change }), reason);
+  ])
+    assert.throws(() => validate({ ...item, ...change }), reason);
 });
 
 test("MCP reports zero-based batch indices before starting workers", (t) => {
@@ -262,7 +384,10 @@ test("MCP reports zero-based batch indices before starting workers", (t) => {
     packet(1, "tools/call", { name: "batch_judge", arguments: { items } }),
   ]);
   assert.equal(out[0].result.isError, true);
-  assert.equal(out[0].result.content[0].text, "Item 347: choices must be unique");
+  assert.equal(
+    out[0].result.content[0].text,
+    "Item 347: choices must be unique",
+  );
   assert.doesNotMatch(JSON.stringify(out) + stderr, /private/);
   assert.ok(!existsSync(env.TRACE));
 });
@@ -290,6 +415,33 @@ test("catalog failures are actionable and do not expose raw diagnostics", (t) =>
   const { out } = fixture(t, "catalog-error").run([call(1, "ok")]);
   assert.match(out[0].result.content[0].text, /bundled model catalog/);
   assert.doesNotMatch(JSON.stringify(out), /private diagnostic/);
+});
+
+test("benchmark rejects invalid rows, JSON and UTF-8 privately", (t) => {
+  const { root, env } = fixture(t);
+  const file = join(root, "dataset.json");
+  for (const [data, pattern] of [
+    ["[null]", /Item 0: expected an item object/],
+    ['[{"text":PRIVATE_MARK}]', /valid UTF-8 JSON/],
+    [
+      Buffer.concat([
+        Buffer.from('[{"text":"'),
+        Buffer.from([255]),
+        Buffer.from('","question":"?","expected":"yes"}]'),
+      ]),
+      /valid UTF-8 JSON/,
+    ],
+  ]) {
+    writeFileSync(file, data);
+    const r = spawnSync(process.execPath, ["benchmarks/run.mjs", file], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, pattern);
+    assert.doesNotMatch(r.stderr, /PRIVATE|TypeError/);
+  }
 });
 
 test("the benchmark runner validates input and completes a simulated MCP session", (t) => {
@@ -575,7 +727,8 @@ test("slow stdout bounds buffering and resumes without losing replies", (t) => {
 test("missing CLI and real authentication failures are distinguished from request IDs", (t) => {
   for (const [mode, pattern] of [
     ["absent", /Install @openai\/codex/],
-    ["401", /codex login/],
+    ["401", /Codex request failed/],
+    ["http-401", /codex login/],
     ["14012", /Codex request failed/],
   ]) {
     const { out } = fixture(t, mode).run([call(1, "ok")]);

@@ -30,7 +30,8 @@ export function cleanEnv() {
   return env;
 }
 export function mockDesktop(root) {
-  if (process.platform !== "win32") return;
+  if (process.platform !== "win32")
+    return writeFileSync(join(root, "codex"), "", { mode: 0o755 });
   const dir = join(root, "app", "resources");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "codex.exe"), "");

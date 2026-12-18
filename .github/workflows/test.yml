@@ -20,5 +20,11 @@ jobs:
       - run: npm run check:release
       - run: node test/check-release.mjs
       - run: npm test
+      - name: Test the optional measurement helper
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: |
+          python3 -m venv "$RUNNER_TEMP/measure"
+          "$RUNNER_TEMP/measure/bin/python" -m pip install psutil==7.2.2
+          "$RUNNER_TEMP/measure/bin/python" -B -m unittest discover -s test -p 'test_*.py'
       - run: node src/cli.mjs --help
       - run: npm run benchmark -- examples/questions.json

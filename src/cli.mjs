@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   codexCommand,
   diagnosticError,
+  environment,
+  profileKey,
   profiles,
   settings,
   settingsPath,
@@ -16,10 +18,12 @@ import { workerLimit } from "./work-queue.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
-  const [command, args, source] = await codexCommand();
+  const [command, args, source] = await codexCommand(undefined, config.home);
   try {
     const version = execFileSync(command, [...args, "--version"], {
       encoding: "utf8",
+      env: environment(config.home),
+      killSignal: "SIGKILL",
       timeout: 10000,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -75,7 +79,9 @@ async function setup(limit) {
       limit,
     );
     if (
-      (home && process.env.CODEX_HOME && home !== process.env.CODEX_HOME) ||
+      (home &&
+        process.env.CODEX_HOME &&
+        profileKey(home) !== profileKey(process.env.CODEX_HOME)) ||
       (saved.tier &&
         process.env.LUNA_SERVICE_TIER &&
         saved.tier !== process.env.LUNA_SERVICE_TIER)
@@ -93,7 +99,8 @@ async function setup(limit) {
       command: process.execPath,
       args: [fileURLToPath(new URL("./lev.mjs", import.meta.url))],
     };
-    if (Object.values(env).some((value) => value !== undefined)) entry.env = env;
+    if (Object.values(env).some((value) => value !== undefined))
+      entry.env = env;
     console.log(
       "Saved. Merge this entry into your MCP client configuration and restart the client.",
     );

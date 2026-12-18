@@ -2,12 +2,16 @@
 
 Use Node.js 22 or newer. There are no package dependencies to install. Run `npm test` and `npm run check:release` from the Git checkout before opening a pull request. The tests use fake workers and a simulated Codex app-server and do not need credentials.
 
+If PowerShell blocks `npm.ps1`, use `npm.cmd test` and `npm.cmd run check:release`. For the optional Python measurement tests, install Python 3.11+ and psutil and run `python -B -m unittest discover -s test -p "test_*.py"` from the checkout.
+
 ## Project layout
 
 - `src/cli.mjs` handles setup, diagnostics and the `lev` command.
 - `src/config.mjs` discovers profiles, resolves preferences and locates Codex.
 - `src/lev.mjs` handles stdio messages, queued judgments and cancellation.
 - `src/tools.mjs` defines the tool schemas and shared input checks.
+- `src/limits.mjs` bounds incoming frames and estimates reply sizes.
+- `src/version.mjs` loads the version from the package manifest.
 - `src/engine.mjs` starts and closes Codex workers.
 - `src/batch-format.mjs` builds output schemas and validates labels.
 - `src/work-queue.mjs` plans batches and preserves result order.

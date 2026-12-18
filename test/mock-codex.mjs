@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import fs from "node:fs";
 import { appendFileSync, readFileSync } from "node:fs";
 import cp from "node:child_process";
@@ -23,6 +24,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
+      if (id === "probe" && mode === "server-rpc") {
+        assert.equal(JSON.parse(line).error.code, -32601);
+        appendFileSync(process.env.TRACE, "disabled");
+        continue;
+      }
       let result = {};
       if (method === "account/read") {
         result.account =
@@ -55,11 +61,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           : { data: [], nextCursor: "next" };
       }
 
-      if (method === "thread/start" && ["401", "14012"].includes(mode)) {
+      if (
+        method === "thread/start" &&
+        ["401", "14012", "http-401"].includes(mode)
+      ) {
         console.log(
           JSON.stringify({
             id,
-            error: { message: "Request " + mode + " failed" },
+            error: {
+              message:
+                mode === "http-401"
+                  ? "HTTP 401"
+                  : "Request " + mode + " failed",
+            },
           }),
         );
         continue;
@@ -85,8 +99,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             a.startsWith("model_catalog_json="),
           );
           if (
-            JSON.parse(readFileSync(JSON.parse(raw.split("=")[1]))).models[0]
-              .tool_mode !== null
+            JSON.parse(
+              readFileSync(JSON.parse(raw.slice("model_catalog_json=".length))),
+            ).models[0].tool_mode !== null
           )
             throw Error("Invalid override");
           appendFileSync(
@@ -99,8 +114,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         }
         result = {
           thread: { id: "t" + ++seq },
+          modelProvider: mode === "provider" ? "other" : params.modelProvider,
+          approvalPolicy: params.approvalPolicy,
+          sandbox: {
+            type: mode === "sandbox" ? "dangerFullAccess" : "readOnly",
+          },
           model: params.model,
-          serviceTier: mode === "wrong" ? "priority" : params.serviceTier,
+          serviceTier:
+            mode === "tier-secret"
+              ? "private"
+              : mode === "wrong"
+                ? "priority"
+                : params.serviceTier,
         };
       }
       if (method === "thread/unsubscribe" && mode === "lifecycle") {
@@ -114,12 +139,42 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         );
         continue;
       }
-      console.log(JSON.stringify({ id, result }));
+      const turnId = "turn" + seq;
+      if (method === "account/read" && mode === "null-account") result = null;
+      if (method === "thread/start" && mode === "thread-id") result.thread = {};
+      if (
+        method === "turn/start" &&
+        ["thread-id", "provider", "sandbox"].includes(mode)
+      )
+        appendFileSync(process.env.TRACE, "unexpected prompt");
+      if (method === "turn/start")
+        result.turn = mode === "turn-id" ? {} : { id: turnId };
+      if (method !== "turn/start" || mode !== "early")
+        console.log(JSON.stringify({ id, result }));
       if (method === "turn/start") {
         if (mode === "timer-trace")
-          appendFileSync(process.env.TRACE, "bytes " + Buffer.byteLength(params.input[0].text));
+          appendFileSync(
+            process.env.TRACE,
+            "bytes " + Buffer.byteLength(params.input[0].text),
+          );
         const { questions, choices } = JSON.parse(params.input[0].text);
         const flag = questions.q0.text;
+        if (flag === "hold-pipes") {
+          // Outlive the launcher and keep its handles open past both kill timers.
+          const orphan = cp.spawn(
+            process.execPath,
+            ["-e", "setTimeout(() => {}, 5500)"],
+            {
+              stdio: "inherit",
+              detached: true,
+              windowsHide: true,
+              cwd: tmpdir(),
+            },
+          );
+          orphan.unref();
+          appendFileSync(process.env.TRACE, String(orphan.pid));
+          process.exit(1);
+        }
         if (flag === "crash") process.exit(1);
         if (flag === "hang") continue;
         if (flag === "slow") await new Promise((r) => setTimeout(r, 350));
@@ -127,27 +182,52 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           console.log(
             JSON.stringify({
               method,
-              params: { threadId: params.threadId, ...data },
+              params: { threadId: params.threadId, turnId, ...data },
             }),
           );
-        console.log("null");
-        emit("item/completed", {});
-        if (mode !== "no-meter") emit("thread/tokenUsage/updated", {});
+        if (mode === "server-rpc")
+          console.log(JSON.stringify({ id: "probe", method: "tool/call" }));
+        if (flag === "missing-params")
+          console.log('{"method":"item/completed"}');
+        if (flag === "invalid-utf8")
+          process.stdout.write(Buffer.from([34, 255, 34, 10]));
+        const decoy = { type: "agentMessage", text: '{"q0":"no"}' };
+        if (mode === "other-turn") {
+          emit("item/completed", { turnId: "other", item: decoy });
+          emit("turn/completed", {
+            turnId: "other",
+            turn: { id: "other", status: "completed" },
+          });
+          emit("item/completed", { item: { ...decoy, phase: "commentary" } });
+        }
         const labels = Object.fromEntries(
           Object.entries(questions).map(([k, q]) => [k, choices[q.choices][0]]),
         );
         emit("item/completed", {
           item: {
             type: "agentMessage",
-            text: flag === "bad" ? "broken" : JSON.stringify(labels),
+            phase: flag === "commentary" ? "commentary" : "final_answer",
+            text:
+              flag === "bad"
+                ? "broken"
+                : flag === "array"
+                  ? [JSON.stringify(labels)]
+                  : flag === "invalid-label"
+                    ? '{"q0":"private"}'
+                    : flag === "wrong-key"
+                      ? '{"q1":"yes"}'
+                      : flag === "duplicate"
+                        ? '{"q0":"no","q0":"yes"}'
+                        : JSON.stringify(labels),
           },
         });
         if (mode !== "no-meter")
           emit("thread/tokenUsage/updated", {
             tokenUsage: {
               last: {
-                inputTokens: 19,
-                cachedInputTokens: mode === "partial" ? undefined : 0,
+                inputTokens: mode === "secret" ? "private" : 19,
+                cachedInputTokens:
+                  mode === "partial" ? undefined : mode === "excess" ? 20 : 0,
                 outputTokens: 3,
               },
             },
@@ -157,14 +237,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           mode === "turn-private"
             ? {
                 turn: {
+                  id: turnId,
                   status: "failed",
                   error: { message: "PrivatePath private@example.com" },
                 },
               }
             : flag === "malformed"
               ? {}
-              : { turn: { status: "completed" } },
+              : { turn: { id: turnId, status: "completed" } },
         );
+        if (mode === "late") emit("item/completed", { item: decoy });
+        if (mode === "early") console.log(JSON.stringify({ id, result }));
       }
     }
   }
@@ -173,6 +256,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Exercise the package fallback even on machines with a standalone CLI.
   if (process.platform === "win32")
     process.env.PATH = process.env.SystemRoot + "\\System32";
+  else process.env.PATH = process.env.USERPROFILE;
   if (mode === "benchmark-timeout") {
     const original = cp.spawnSync;
     cp.spawnSync = (file, args, options) => {
@@ -192,8 +276,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         join(process.env.USERPROFILE, "app", "resources", "codex.exe"),
       );
   }
-  cp.execFileSync = (command, args) => {
+  cp.execFileSync = (command, args, opts) => {
+    assert.equal(opts.env.OPENAI_TEST_MARKER, undefined);
+    assert.equal(opts.env.T3CODE_TEST_MARKER, undefined);
     verifyCommand(command);
+    if (process.env.EXPECT_HOME)
+      assert.equal(opts.env.CODEX_HOME, process.env.EXPECT_HOME);
+    assert.equal(opts.killSignal, "SIGKILL");
     if (mode === "broken-version") throw Error("private version failure");
     if (mode === "absent")
       throw Object.assign(Error("missing"), { code: "ENOENT" });
@@ -212,6 +301,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       original(fn, ms === 90000 ? 500 : ms, ...args);
   }
   cp.execFile = (command, args, opts, cb) => {
+    assert.equal(opts.env.OPENAI_TEST_MARKER, undefined);
+    assert.equal(opts.env.T3CODE_TEST_MARKER, undefined);
+    if (process.env.EXPECT_HOME)
+      assert.equal(opts.env.CODEX_HOME, process.env.EXPECT_HOME);
     const desktop = command.endsWith("powershell.exe");
     if (desktop) {
       assert.equal(
@@ -273,11 +366,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     cb(
       null,
       JSON.stringify({
-        models: [{ slug: "gpt-6-luna", tool_mode: "code_mode_only" }],
+        models: [
+          {
+            slug: "gpt-6-luna",
+            tool_mode: mode === "ordinary" ? null : "code_mode_only",
+          },
+        ],
       }),
     );
   };
+  let injected = false;
   cp.spawn = (command, args, opts) => {
+    if (mode === "ordinary")
+      assert.ok(!args.some((a) => a.startsWith("model_catalog_json=")));
     verifyCommand(command);
     if (mode === "lifecycle") appendFileSync(process.env.TRACE, "start ");
     const child = spawn(
@@ -290,6 +391,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     if (mode === "lifecycle")
       child.once("close", () => appendFileSync(process.env.TRACE, "end "));
+    if (!injected && ["stdin", "stdout", "stderr"].includes(mode)) {
+      injected = true;
+      child.once("spawn", () =>
+        child[mode].emit("error", Error("private pipe failure")),
+      );
+    }
+    if (["SIGTERM", "SIGINT", "EPIPE"].includes(mode))
+      child.once("spawn", () =>
+        mode === "EPIPE"
+          ? process.stdout.emit(
+              "error",
+              Object.assign(Error("closed"), { code: mode }),
+            )
+          : process.emit(mode),
+      );
     return child;
   };
   syncBuiltinESMExports();

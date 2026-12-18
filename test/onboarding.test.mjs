@@ -14,6 +14,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   desktopQuery,
+  posixCodex,
   profiles,
   settings,
   saveSettings,
@@ -55,6 +56,43 @@ function fixture(t) {
   return { root, home, file, run };
 }
 
+test("profile choices require existing directories and configuration rejects unknown keys", (t) => {
+  const { root, home, file, run } = fixture(t);
+  assert.deepEqual(profiles(root, join(root, "missing")), [home]);
+  if (process.platform === "win32")
+    assert.equal(profiles(root, home.toUpperCase()).length, 1);
+  saveSettings({}, file);
+  for (const invalid of [
+    { CODEX_HOME: home },
+    { profile: home },
+    { home: home + "\0" },
+  ]) {
+    writeFileSync(file, JSON.stringify(invalid));
+    assert.throws(
+      () => settings({}, file),
+      /Run lev setup|existing absolute directory/,
+    );
+  }
+  saveSettings({}, file);
+  const check = run("doctor", "", { FAKE_CODEX: "null-account" });
+  assert.match(check.stderr, /ChatGPT sign-in required/);
+  assert.doesNotMatch(check.stderr, /TypeError/);
+});
+
+test(
+  "POSIX discovery skips empty, relative and nonexecutable PATH entries",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { root, home } = fixture(t);
+    writeFileSync(join(home, "codex"), "", { mode: 0o644 });
+    assert.throws(() => posixCodex(":.:bin:" + home), /not found/);
+    assert.deepEqual(posixCodex(":bin:" + home + ":" + root), [
+      join(root, "codex"),
+      [],
+    ]);
+  },
+);
+
 test("version flags report Lev without requiring valid settings", (t) => {
   const { run } = fixture(t);
   const { version } = JSON.parse(readFileSync(join(cwd, "package.json")));
@@ -92,6 +130,7 @@ test("Windows discovery resolves pnpm targets without invoking shims", async (t)
   for (const target of [
     "global/5",
     "global/5/.pnpm/@openai+codex@0.179.0",
+    "global/5/node_modules/.pnpm/@openai+codex@0.179.0",
     "../global/v11/" + "a".repeat(64),
   ]) {
     const dir = target.startsWith("../") ? join(root, "bin") : root;
@@ -101,11 +140,17 @@ test("Windows discovery resolves pnpm targets without invoking shims", async (t)
     await assert.rejects(lookup(), /CLI not found/);
     writeFileSync(js, "");
     const unexpected = () => assert.fail("unexpected Desktop lookup");
-    assert.deepEqual(await windowsCodex(dir + "//", unexpected), [process.execPath, [js]]);
+    assert.deepEqual(await windowsCodex(dir + "//", unexpected), [
+      process.execPath,
+      [js],
+    ]);
     if (target.startsWith("../")) {
       const other = join(root, "other");
       installShim(other, target);
-      await assert.rejects(windowsCodex(other, () => undefined), /CLI not found/);
+      await assert.rejects(
+        windowsCodex(other, () => undefined),
+        /CLI not found/,
+      );
     }
     for (const bad of [
       script.replaceAll("%*", "%* & echo bad"),
@@ -127,7 +172,10 @@ test("codex.exe takes precedence over npm, then pnpm in the same directory", asy
   const entry = join(npm, "codex.js");
   writeFileSync(entry, "");
   const unexpected = () => assert.fail("unexpected Desktop lookup");
-  assert.deepEqual(await windowsCodex(root, unexpected), [process.execPath, [entry]]);
+  assert.deepEqual(await windowsCodex(root, unexpected), [
+    process.execPath,
+    [entry],
+  ]);
   const exe = join(root, "codex.exe");
   writeFileSync(exe, "");
   assert.deepEqual(await windowsCodex(root, unexpected), [exe, []]);
@@ -197,23 +245,27 @@ test("Desktop requires the bundled executable inside an absolute package locatio
 
 const windows = { skip: process.platform !== "win32" };
 
-test("rediscover a deleted pnpm script after an upgrade", windows, async (t) => {
-  const { root } = fixture(t);
-  const dir = join(root, "bin");
-  const { codexCommand } = await import("../src/config.mjs?upgrade");
-  const previous = process.env.PATH;
-  try {
-    process.env.PATH = dir;
-    for (const hash of ["a", "b"]) {
-      const { js } = installShim(dir, "../global/v11/" + hash.repeat(64));
-      writeFileSync(js, "");
-      assert.deepEqual(await codexCommand(), [process.execPath, [js]]);
-      rmSync(js);
+test(
+  "rediscover a deleted pnpm script after an upgrade",
+  windows,
+  async (t) => {
+    const { root } = fixture(t);
+    const dir = join(root, "bin");
+    const { codexCommand } = await import("../src/config.mjs?upgrade");
+    const previous = process.env.PATH;
+    try {
+      process.env.PATH = dir;
+      for (const hash of ["a", "b"]) {
+        const { js } = installShim(dir, "../global/v11/" + hash.repeat(64));
+        writeFileSync(js, "");
+        assert.deepEqual(await codexCommand(), [process.execPath, [js]]);
+        rmSync(js);
+      }
+    } finally {
+      process.env.PATH = previous;
     }
-  } finally {
-    process.env.PATH = previous;
-  }
-});
+  },
+);
 
 test(
   "Desktop query filters packages and sorts versions under constrained PowerShell",
@@ -340,7 +392,11 @@ test("setup checks the selected profile, saves only preferences and prints a usa
   const { home, file, run, root } = fixture(t);
   mkdirSync(join(root, "other"));
   assert.deepEqual(profiles(root, ""), [home]);
-  const r = run("setup", "2\npriority\ny\n", { EXPECT_HOME: home });
+  const r = run("setup", "2\npriority\ny\n", {
+    EXPECT_HOME: home,
+    OPENAI_TEST_MARKER: "private",
+    T3CODE_TEST_MARKER: "private",
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(file)), { home, tier: "priority" });
   const entry = JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).mcpServers
@@ -428,7 +484,9 @@ test("setup preserves previous settings on failure, EOF or cancellation and supp
   assert.match(run("doctor").stderr, /lev setup/);
   const inherited = run("setup", "\ninherit\ny\n");
   assert.equal(inherited.status, 0, inherited.stderr);
-  const config = JSON.parse(inherited.stdout.slice(inherited.stdout.indexOf("{")));
+  const config = JSON.parse(
+    inherited.stdout.slice(inherited.stdout.indexOf("{")),
+  );
   assert.ok(!Object.hasOwn(config.mcpServers.lev, "env"));
   assert.deepEqual(JSON.parse(readFileSync(file)), {});
 });

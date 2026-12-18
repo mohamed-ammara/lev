@@ -1,8 +1,14 @@
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
 export function workerLimit(value = "standard") {
-  if (typeof value === "string" && Object.hasOwn(profiles, value)) return profiles[value];
-  if (typeof value === "string" && /^[1-9][0-9]?$/.test(value) && Number(value) <= 50) return Number(value);
+  if (typeof value === "string" && Object.hasOwn(profiles, value))
+    return profiles[value];
+  if (
+    typeof value === "string" &&
+    /^[1-9][0-9]?$/.test(value) &&
+    Number(value) <= 50
+  )
+    return Number(value);
   throw Error(
     "Set LUNA_MAX_WORKERS to an integer from 1 to 50 or standard, fast, turbo, maximum.",
   );
@@ -71,13 +77,13 @@ export function splitJobs(items, batchSize, balanced = false) {
   return jobs;
 }
 
+export function planJobs(items, limit) {
+  const { batchSize } = planBatch(items.length, limit);
+  return splitJobs(items, batchSize, true);
+}
+
 export function adaptiveBulk(items, workers, options = {}) {
-  const { batchSize } = planBatch(items.length, workers.length);
-  return bulk(items, workers, {
-    ...options,
-    batchSize,
-    balanced: true,
-  });
+  return runJobs(planJobs(items, workers.length), workers, options);
 }
 
 // Each slot owns one persistent Codex app-server with one active turn at a time.
@@ -108,22 +114,19 @@ export async function schedule(jobs, execute, rounds = false, count = 4) {
   return results;
 }
 
-export async function bulk(
-  items,
-  workers,
-  {
-    rounds = false,
-    record,
-    batchSize = 25,
-    balanced = false,
-    config,
-    signal,
-    progress,
-  } = {},
-) {
+export async function bulk(items, workers, options = {}) {
+  const { batchSize = 25, balanced = false } = options;
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BATCH)
     throw Error("Invalid batch size");
-  const jobs = splitJobs(items, batchSize, balanced);
+  return runJobs(splitJobs(items, batchSize, balanced), workers, options);
+}
+
+export async function runJobs(
+  jobs,
+  workers,
+  { rounds = false, record, config, signal, progress } = {},
+) {
+  const total = jobs.reduce((n, group) => n + group.length, 0);
   let completed = 0;
   const start = performance.now();
   const blocks = await schedule(
@@ -147,9 +150,9 @@ export async function bulk(
         labels.length !== group.length ||
         group.some((item, i) => !item.choices.includes(labels[i]))
       )
-        throw Error("Invalid answers in batch " + index);
+        throw Error("Invalid batch answer");
       completed += group.length;
-      await progress?.(completed, items.length);
+      await progress?.(completed, total);
       record?.({
         index,
         slot,

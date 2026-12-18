@@ -13,7 +13,9 @@ export async function* frames(input) {
       if (next > MAX_FRAME) discard = true;
       if (!discard) {
         if (next > buf.length) {
-          const bigger = Buffer.allocUnsafe(Math.max(next, buf.length * 2));
+          const bigger = Buffer.allocUnsafe(
+            Math.min(MAX_FRAME, Math.max(next, buf.length * 2)),
+          );
           buf.copy(bigger, 0, 0, size);
           buf = bigger;
         }
@@ -21,7 +23,9 @@ export async function* frames(input) {
         size = next;
       }
       if (lf < 0) break;
-      yield discard ? null : Buffer.from(buf.subarray(0, size));
+      const frame = discard ? null : Buffer.from(buf.subarray(0, size));
+      if (buf.length > 65536) buf = Buffer.allocUnsafe(65536);
+      yield frame;
       size = 0;
       discard = false;
       start = lf + 1;

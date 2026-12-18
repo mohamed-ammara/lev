@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 - 2026-12-18
+
+- Contain worker pipe failures, bound shutdown waits and let cancellation interrupt worker replacement.
+- Check Codex provider, sandbox, approval policy and thread identity before sending data. Match replies to the acknowledged turn and reject ambiguous or malformed answers.
+- Reject unknown profile settings and oversized encoded items before queueing. Distinguish login failures from unrelated request IDs.
+- Resolve Codex from absolute PATH entries, filter diagnostic subprocess environments and handle temporary directories with unusual paths.
+- Keep malformed dataset fragments and invalid usage fields out of diagnostics. Share workload validation between the Node and Python benchmark tools and suppress incomplete token totals.
+
 ## 1.2.1 - 2026-12-18
 
 - Report the failing field and zero-based item or choice index without exposing submitted data.

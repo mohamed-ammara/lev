@@ -87,6 +87,8 @@ test("Output schema and validation", async () => {
     ["yes", "joy", "no"],
   );
   for (const bad of [
+    ['{"q0":"yes","q1":"joy","q2":"yes"}'],
+    '{"q0":"yes","q1":"joy","q2":"yes","\\u00710":"no"}',
     '{"q0":"yes","q1":"fear"}',
     '{"q0":"yes","q1":"fear","q3":"yes"}',
     '{"q0":"yes","q1":"disgust","q2":"yes"}',

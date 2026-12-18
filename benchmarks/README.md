@@ -25,7 +25,7 @@ Each synthetic run used one batch per worker (333–334, 250 or 200 items respec
 
 The [per-run data](colab-scaling.json) includes input hashes, observed processes, sampling intervals and memory after each response. The synthetic hash covers the 100-row source before repetition. Repeating every 100 rows produced **one distinct payload** at 50 workers, two at 40 and 30 at 30. Cached input was 21–30%, 30–31% and 8–12% respectively. The public trials ran sequentially with zero cached input. With one run per setting, timing variance is unknown. Cache reuse, execution order and service load complicate comparisons.
 
-Two earlier single runs used the same synthetic workload. Each completed 20 identical batches of 500 items, with 10,000 correct labels. These runs sit outside the rotated trials. We did not test the 20-worker preset on the public sample.
+Two earlier single runs used the same synthetic workload. Each completed 20 identical batches of 500 items, with 10,000 correct labels. Only the summary figures below are available for these two runs. The archived trial file covers the rotated trials. We did not test the 20-worker preset on the public sample.
 
 | Workers | Seconds | Input | Cached | Output | Peak private MiB |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Two earlier single runs used the same synthetic workload. Each completed 20 iden
 
 ### CPU affinity
 
-We separately pinned Lev and its descendants to subsets of the same VM's logical CPUs with Linux `taskset`. The first four CPUs corresponded to separate reported cores. Eight included their SMT siblings. One run per cell used the same 10,000 synthetic items. The monitor observed the requested worker counts and no process affinity violations.
+We separately pinned Lev and its descendants to subsets of the same VM's logical CPUs with Linux `taskset`. The first four CPUs corresponded to separate reported cores. Eight included their SMT siblings. One run per cell used the same 10,000 synthetic items. The original monitor reported the requested worker counts and zero affinity violations. The archive lacks per-process CPU masks, so the affinity checks cannot be independently verified from it.
 
 | Logical CPUs | 10 workers | 30 workers | 50 workers |
 | ---: | ---: | ---: | ---: |
@@ -63,7 +63,7 @@ LUNA_MAX_WORKERS=30 python benchmarks/measure.py local/mixed-10k.json --live
 LUNA_MAX_WORKERS=50 python benchmarks/measure.py local/mixed-10k.json --live --cpus 0,1,2,3
 ```
 
-The script selects Standard, waits two seconds after discovery, samples the process tree during the call and reads retained memory two seconds later. Sampling pauses are 50 ms or 250 ms with affinity, plus collection time. Short peaks or processes can be missed. Compare metered batches against the planned count before using token totals. This script recreates the measurement procedure on the current code. The historical runs used experimental copies.
+The script selects Standard, waits two seconds after discovery, samples the process tree during the call and reads retained memory two seconds later. Sampling pauses are 50 ms or 250 ms with affinity, plus collection time. Short peaks or processes can be missed. The script validates labels, worker limits and frame size with the Node runner before starting Lev. It sends the same compact UTF-8 request. Compare `expected_batches` and `metered_batches` in the result. Missing or invalid usage yields `meteringComplete` set to false and null totals. `sampling_complete` is false when process enumeration or access restrictions prevented a full sample. The script applies `taskset` when requested and does not audit individual process masks. This script recreates the measurement procedure on the current code. The historical runs used experimental copies.
 
 [Windows memory data](windows-memory.json) lists four fresh servers followed by ten calls on one server. The 20-item run used the scheduler documents. Other inputs cycled the mixed rows. Memory is in MiB, interval in seconds and retained memory was sampled after two seconds. The original sample streams, initial small Windows trials, clone size and separate 18-call cleanup trace are unavailable as raw logs.
 
