@@ -144,18 +144,21 @@ In a separate 18-call run with the same workload, we checked which ephemeral thr
 
 ## Lev vs Jev
 
-**Token use and estimated API cost.** Lev averaged **89.4% fewer input tokens per classification** with label names and **90.2% fewer** with descriptions than the archived Jev runs. The workloads and request formats differed. **Jev 1.16 usage remains unmeasured.**
+On the same 1,000 [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench) examples with label names, Lev scored **80.72%** and the archived Jev predictions scored **78.80%**. The Jev measurements predate 1.16. We have no matching Jev 1.16 run.
 
-| Label format | Lev input tokens/item | Jev input tokens/item | Lev cost/1M items | Jev standard/1M items | Jev promo/1M items |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Names | 71.4 | 676.4 | $10.21 | $28.41 | $14.20 |
-| Descriptions | 83.7 | 854.0 | $16.35 | $35.87 | $17.93 |
+| Metric | Lev v1.4.0 format | Jev archive | Observed difference |
+| --- | ---: | ---: | ---: |
+| Accuracy on matched examples | 80.72% | 78.80% | +1.92 percentage points |
+| Throughput in separate runs | 102.62 items/s | 19.66 items/s | 5.22× as many items/s |
+| Mean input tokens per item | 47.90 | 676.41 | 92.92% fewer |
+| Estimated API cost per million items | $7.55 | $28.41 | 73.43% lower |
+| Estimated cost per million items with Jev 1.16 promo | $7.55 | $14.20 | 46.86% lower |
 
-[Lev's two runs per format](benchmarks/label-results.json) used Luna Low on Standard with ten workers, each processing 100 items from a 1,000-example sample. All calls completed. The archived Jev benchmark used eight concurrent requests with one example per request. Its [names run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) recorded 6,764,108 input tokens over 10,000 classifications. Its [descriptions run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev_enriched.json) recorded 8,526,208 over 9,984 completed classifications, excluding 16 timeouts.
+**How to read the comparison.** [Lev's five Colab trials](benchmarks/README.md#grouped-prompts-on-the-original-public-sample) used 30 workers and took a median 9.74 seconds per 1,000 items. The [archived Jev run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) took 508.7 seconds for 10,000 items with eight concurrent requests, one item per request. Only accuracy uses the same subset. The throughput ratio depends on batching, concurrency and the test environment.
 
-Lev uses your Codex subscription and counts toward its limits. To estimate an equivalent API cost, we applied [GPT-6 Luna rates](https://developers.openai.com/api/docs/models) of $0.10 per million input tokens and $0.50 per million output tokens, without cache discounts. Lev averaged 6.13 output tokens per item with names and 15.96 with descriptions. Costs use unrounded averages.
+**Cost assumptions.** Lev uses your Codex subscription and counts toward its limits. The API equivalent uses [GPT-6 Luna rates](https://developers.openai.com/api/docs/models) of $0.10 per million input tokens and $0.50 per million output tokens, without cache discounts. Lev averaged 47.903 input and 5.516 output tokens per item. All differences use unrounded values.
 
-Both Jev columns apply [TypeSafe's direct API rates](https://typesafe.ai/pricing) to historical token counts. Standard pricing is $0.042 per million input tokens with free output. The $0.021 promotional rate applies only to `jev-1.16.0` through December 31, 2026 UTC. The promo estimate assumes unchanged token usage from the older model.
+[TypeSafe's standard rate](https://typesafe.ai/pricing) is $0.042 per million input tokens with free output. The $0.021 promotional rate applies only to `jev-1.16.0` through December 31, 2026 UTC. Both estimates assume the archived usage of 6,764,108 input tokens per 10,000 items.
 
 **Batching.** [TypeSafe's Jev API](https://typesafe.ai/pricing) evaluates multiple questions in parallel against one shared `state` per request. We couldn't verify native batching of independent documents in that API. For separate records, the two MCP servers below offer different workflows.
 
@@ -166,22 +169,7 @@ Both Jev columns apply [TypeSafe's direct API rates](https://typesafe.ai/pricing
 
 The [gateway's 128 KB limit](https://github.com/baize7815/jev-mcp-open-source/blob/252f2cabe46a7681222bd014f67528c8f12ee24e/src/workflows.ts#L228-L235) covers serialized tool input. [Lev's 8 MiB limit](#how-batching-works) covers the entire MCP message, with additional input and output budgets. These limits describe how to split work. We have no matching live Jev timing for [Lev's 10,000-item synthetic run](#larger-workloads).
 
-**Accuracy.** We scored the same 1,000 examples from [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench), with 250 each from SST-2, Emotion, AG News and Banking77. The published Jev predictions predate 1.16. They cannot establish how Lev compares with that release.
-
-| System | Label options | Correct per 1,000 | Accuracy |
-| --- | --- | ---: | ---: |
-| Lev · Luna Low | Label names | 792 | 79.2% |
-| Lev · Luna Low | Label descriptions | 798 | 79.8% |
-| Jev · archived predictions | Label names | 788 | 78.8% |
-| Jev · archived predictions | Label descriptions | 794 | 79.4% |
-
-Lev scores are averages of two runs per format on the same examples. Jev scores come from one archived prediction set per format. The four-answer gap in each comparison is too small to establish a winner.
-
-**Speed and token use.** Lev averaged **16.47 seconds** with names and **34.96 seconds** with descriptions, including startup, using ten parallel batches of 100. Descriptions gained six correct answers per 1,000 on average and used 28.4% more total tokens. Lev returns the full selected description, which increased output length. See the [per-dataset results and token counts](benchmarks/README.md#label-names-vs-descriptions).
-
-The [independent Jev benchmark](https://github.com/zhlei07/open-system-one) reported **381 ms median latency per request**, largely due to network travel time. We have no matching Jev 1.16 batch timing, so these figures cannot establish a speed advantage.
-
-[Reproduce the sample and check the scores](benchmarks/README.md#rebuilding-the-public-sample)
+**Earlier label-format experiment.** Before v1.4.0, Lev averaged 79.2% accuracy with label names and 79.8% with descriptions. The archived Jev scores were 78.8% and 79.4% on the same examples. See the [earlier timings and token counts](benchmarks/README.md#label-names-vs-descriptions) and [instructions for reproducing the sample](benchmarks/README.md#rebuilding-the-public-sample).
 
 ## Manual setup
 

@@ -6,6 +6,22 @@ When comparing versions, run `lev doctor` and keep the profile, worker limit, se
 
 Two Colab studies on December 19, 2026 compared v1.3.0 (`2190cde`) with v1.4.0-rc.1 using GPT-6 Luna Low on Standard, Node 24.24.0 and Codex 0.179.0. The Linux x86-64 runtime reported eight logical CPUs and 50.99 GiB RAM. Each trial started a fresh Lev server. Timing covers the MCP tool call after discovery. We waited ten seconds between trials. Both versions received identical MCP inputs, and the scorer kept expected answers out of the prompts.
 
+### Grouped prompts on the original public sample
+
+The [Lev vs Jev comparison](../README.md#lev-vs-jev) uses the [original public sample](#rebuilding-the-public-sample) with 250 items each from SST-2, Emotion, AG News and Banking77. This is a different sample from the two public workloads below. We tested the grouped prompt format as Variant D on the v1.3.0 runtime before release. On this sample, we verified that v1.4.0 produces the same batch order, prompts and output schemas as Variant D.
+
+Each call used 30 workers and 30 batches with Luna Low on Standard. All 150 batches reported usage. The same 1,000 examples appeared in each round.
+
+| Round | Correct | Seconds | Input tokens | Output tokens |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 807 | 17.6817 | 47,903 | 5,508 |
+| 2 | 802 | 13.3405 | 47,903 | 5,707 |
+| 3 | 816 | 9.7443 | 47,903 | 5,537 |
+| 4 | 805 | 8.8043 | 47,903 | 5,492 |
+| 5 | 806 | 8.5028 | 47,903 | 5,336 |
+
+Lev returned 4,036 correct labels in 5,000 judgments. The [archived Jev predictions](label-results.json) scored 788 correct on the 1,000 matching rows in one pass. We used Lev's median call time and the [Jev benchmark's full wall time](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) for throughput. Jev timing and token counts cover all 10,000 rows in that run.
+
 ### Three rounds across five workloads
 
 All 960 worker batches reported usage across 138,000 judgments. We rotated the workloads and reversed the version order for each workload between rounds. The columns show the three trials in order. Total tokens include input and output, with cached tokens already included in input.
