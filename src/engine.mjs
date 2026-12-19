@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 
 import {
   model,
+  checkProfile,
   environment,
   authenticationFailure,
   codexCommand,
@@ -203,6 +204,9 @@ function start([command, prefix], onClose, { home, tier }, override) {
 
     model_reasoning_effort: "low",
     project_doc_max_bytes: 0,
+    include_environment_context: false,
+    include_permissions_instructions: false,
+    "tools.experimental_request_user_input.enabled": false,
     web_search: "disabled",
     approval_policy: "never",
     sandbox_mode: "read-only",
@@ -232,6 +236,7 @@ function start([command, prefix], onClose, { home, tier }, override) {
       "sleep_tool",
       "tool_suggest",
       "hooks",
+      "incremental_tools",
     ])
       args.push("--disable", flag);
     const child = spawn(command, [...prefix, ...args], {
@@ -436,6 +441,8 @@ function start([command, prefix], onClose, { home, tier }, override) {
           await initialize();
           ready = true;
         }
+        // Recheck after initialization and between batches on warm workers.
+        checkProfile(home);
         const result = await rpc("thread/start", {
           model,
           modelProvider: "openai",
@@ -551,6 +558,7 @@ export function createWorker() {
       try {
         if (!worker) {
           await waitForClose(closing, signal);
+          checkProfile(config.home);
           const command = await codexCommand(signal, config.home);
           const override = await lookup(command, config.home, signal);
           signal?.throwIfAborted();

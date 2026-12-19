@@ -1,5 +1,35 @@
 # Evaluating Lev
 
+When comparing versions, run `lev doctor` and keep the profile, worker limit, service tier and input the same. Global Codex instructions can change token counts and labels.
+
+## v1.3.0 Codex settings
+
+We ran two comparisons on Google Colab Linux (8 logical CPUs, 51 GiB RAM) with Node 24.24.0, Codex CLI 0.179.0 and GPT-6 Luna Low on Standard. Each trial started a fresh server, completed discovery, waited two seconds and timed one `batch_judge` call. Trials were separated by a 10-second cooldown. Input counts include cached tokens.
+
+**Public sample.** We used the [same 1,000 bare-label examples](#rebuilding-the-public-sample) in five rounds at 30 workers. We varied two things independently in the v1.3.0 candidate. One change omitted environment and permission messages and disabled incremental tools and experimental user input. The other encoded repeated questions once and referred to them by task key. All four variants used the same output schemas and 30 batches per trial. All 600 batches reported usage.
+
+| Variant | Codex settings | Questions | Correct / 5,000 | Mean input | Mean output | Median time |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| A | Previous | Direct | 3,939 | 97,133 | 6,349 | 9.46 s |
+| B | Reduced context | Direct | 3,946 | 84,421 | 6,349 | 10.00 s |
+| C | Previous | Task keys | 3,898 | 85,573 | 6,341 | 9.12 s |
+| D | Reduced context | Task keys | 3,908 | 72,931 | 6,757 | 14.08 s |
+
+The round orders were ABDC, BCAD, CDBA, DACB and DCAB. Direct questions scored higher in all five rounds under both settings. Lev v1.3.0 uses B. The README compares A and B to isolate the settings change. The same examples appeared in every round, so the 5,000 judgments per variant cover 1,000 unique inputs.
+
+**Repeated synthetic items.** We compared the v1.2.2 release (`99107ba`) with the revised v1.3.0 candidate. Each call repeated [100 items](mixed.json) in order 100 times. We verified identical request frames, direct questions, classification instructions and output schemas between versions at each worker limit. The 10-worker runs used 20 batches of 500 and the 50-worker runs used 50 batches of 200. All 420 batches reported usage.
+
+| Workers | Version | Seconds in rounds 1 / 2 / 3 | Errors in rounds 1 / 2 / 3 | Mean input | Mean cached | Mean output |
+| ---: | --- | --- | --- | ---: | ---: | ---: |
+| 10 | 1.2.2 | 104.80 / 101.15 / 105.08 | 0 / 0 / 25 | 411,562 | 148,083 | 52,039 |
+| 10 | 1.3.0 | 105.93 / 104.37 / 109.34 | 0 / 75 / 50 | 403,020 | 301,653 | 54,317 |
+| 50 | 1.2.2 | 32.37 / 23.67 / 33.50 | 0 / 0 / 0 | 430,121 | 121,856 | 50,665 |
+| 50 | 1.3.0 | 25.79 / 35.00 / 25.96 | 12 / 0 / 0 | 409,050 | 298,368 | 52,738 |
+
+At 50 workers v1.3.0 ran first in rounds 1 and 3, and v1.2.2 ran first in round 2. The order was reversed at 10 workers. Mean times at 50 workers were 29.85 s and 28.92 s respectively for v1.2.2 and v1.3.0. The larger difference in medians is sensitive to run order and timing variation. Repeated inputs also favor cache reuse.
+
+Dividing the drop in mean input tokens by the number of batches gives about 424 tokens per batch on the public sample and 427 and 421 on the synthetic workload at 10 and 50 workers. Output tokens rose on the synthetic workload, so total token savings were smaller (1.35% and 3.95%). These measurements depend on the Codex version and profile.
+
 ## Colab worker scaling
 
 These runs used Google Colab Linux (AMD EPYC 7B12, 8 logical CPUs, 51 GiB RAM), Node 26.12.1, Codex CLI 0.178.0 and Luna Low on Standard. Each experimental copy of `9dd7f9a` changed only the worker limit. The current server exposes that limit as `LUNA_MAX_WORKERS`.

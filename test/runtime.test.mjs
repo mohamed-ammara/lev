@@ -109,6 +109,71 @@ test("protocol negotiation, duplicate IDs and encoded budgets at admission", (t)
   assert.match(out[2].result.content[0].text, /^Input exceeds the encoded/);
 });
 
+test("a warm worker preserves choice order across single and repeated questions", (t) => {
+  const { run } = fixture(t);
+  const items = Array.from({ length: 20 }, (_, i) => ({
+    question: "Which team?",
+    text: "ticket " + i,
+    choices: i % 2 ? ["support", "billing"] : ["billing", "support"],
+  }));
+  const { out } = run([
+    call(1, "ok"),
+    packet(2, "tools/call", { name: "batch_judge", arguments: { items } }),
+    call(3, "ok"),
+  ]);
+  assert.equal(out[0].result.structuredContent.label, "yes");
+  assert.deepEqual(
+    out[1].result.structuredContent.labels,
+    items.map((r) => r.choices[0]),
+  );
+  assert.equal(out[2].result.structuredContent.label, "yes");
+});
+
+test("clean profile mode rejects the whole call before worker discovery", (t) => {
+  const { env, root, run } = fixture(t, "trace");
+  env.LUNA_REQUIRE_CLEAN_PROFILE = "1";
+  const home = join(root, ".codex");
+  mkdirSync(home);
+  writeFileSync(join(home, "AGENTS.override.md"), "private marker");
+  const items = Array(250).fill({ question: "?", text: "test" });
+  const { out, stderr } = run([
+    call(1, "ok"),
+    packet(2, "tools/call", { name: "batch_judge", arguments: { items } }),
+  ]);
+  assert.equal(out.length, 2);
+  for (const { result } of out) {
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /global instructions/);
+  }
+  assert.doesNotMatch(JSON.stringify(out) + stderr, /private marker|lev-probe/);
+  assert.equal(existsSync(env.TRACE), false);
+  env.CODEX_HOME = root;
+  assert.equal(
+    run([call(2, "ok")]).out[0].result.structuredContent.label,
+    "yes",
+  );
+});
+
+test("warm workers recheck global instructions between batches of one call", (t) => {
+  const { env, root, run } = fixture(t, "profile-change");
+  env.CODEX_HOME = root;
+  env.TRACE = join(root, "AGENTS.md");
+  env.LUNA_REQUIRE_CLEAN_PROFILE = "1";
+  env.LUNA_MAX_WORKERS = "1";
+  const items = Array(501).fill({ question: "?", text: "test" });
+  const { out } = run([
+    packet(1, "tools/call", {
+      name: "batch_judge",
+      arguments: { items },
+      _meta: { progressToken: 1 },
+    }),
+  ]);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].method, "notifications/progress");
+  assert.equal(out[1].result.isError, true);
+  assert.match(out[1].result.content[0].text, /global instructions/);
+});
+
 test("one catalog lookup across workers, structured labels, progress and metering", (t) => {
   const { env, run } = fixture(t, "trace");
   const items = Array(26).fill({ question: "?", text: "sample" });

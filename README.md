@@ -23,6 +23,12 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
+## What's new in v1.3.0
+
+Lev asks Codex to leave out environment and permission messages and disables two unused tool features. Each item still includes its full question. In our [Colab comparisons](#colab-results), these settings saved about **420 input tokens per worker batch**. The savings per item were largest in smaller batches.
+
+`lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
+
 ## Choosing a worker limit
 
 Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
@@ -44,6 +50,20 @@ Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MA
 The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. We have not measured sustained use at 30–50 workers or tested those limits live on Windows. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
 
 ### Colab results
+
+We compared the v1.3.0 Codex settings with the previous settings using GPT-6 Luna Low on Standard. Each row shows the previous result followed by the new one. Times are medians, input tokens are means per call, and accuracy covers all trials.
+
+| Workload | Workers | Trials per setting | Input tokens | Time | Accuracy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,000 public examples | 30 | 5 | 97,133 → 84,421 | 9.46 → 10.00 s | 78.78% → 78.92% |
+| 10,000 repeated items | 10 | 3 | 411,562 → 403,020 | 104.80 → 105.93 s | 99.92% → 99.58% |
+| 10,000 repeated items | 50 | 3 | 430,121 → 409,050 | 32.37 → 25.96 s | 100% → 99.96% |
+
+Input tokens fell by **13.1%** on the public sample and **2.1–4.9%** on the repeated items. Timing varied. At 50 workers the first version run in each pair always finished sooner. These results do not establish a consistent speedup or accuracy improvement. See [how we compared the settings and versions](benchmarks/README.md#v130-codex-settings).
+
+### Earlier worker scaling tests
+
+The following measurements predate v1.3.0 and used different builds and runtime versions.
 
 With **50 workers**, Lev classified **10,000 short items in 24.40 seconds** at the median (410 items/s). We repeated 100 synthetic items in order and rotated the worker limits over three trials each. These scores measure consistency on repeated examples.
 
@@ -229,6 +249,8 @@ Lev queues tool calls and processes one call at a time using the [configured wor
 
 With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
+Lev sends each question alongside its text, even when the question repeats. Items with identical choices in the same order share one named choice set per batch. Each item keeps its own answer key.
+
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
@@ -243,10 +265,15 @@ Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded 
 
 | Environment variable | Behavior |
 | --- | --- |
-| `CODEX_HOME` | Inherits the client's Codex profile. Set an absolute directory to select a specific profile. |
+| `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
 | `LUNA_METER` | Set to `1` to write validated token counts and tier to stderr for each metered batch. Missing or invalid records are omitted. Leave unset to disable. |
+| `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
+
+Lev asks Codex to omit environment and permission messages and disables unused tool features. Codex can still include global instructions from the selected profile. These instructions can add tokens or influence labels. By default, `lev doctor` and `lev setup` warn when they detect either file.
+
+For predictable prompts, select a trusted, signed-in `CODEX_HOME` without those files and set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP client's environment. Lev checks before starting workers and again before each batch, even on reused workers. This check covers only the two instruction files above. Other Codex profile settings still apply. Lev leaves the files in place and never copies login credentials.
 
 Lev sends your text, questions and choices to OpenAI through Codex. Live calls consume account usage. Use only data you have permission to send. Keep credentials out of MCP configuration and Git. Workers use read-only temporary workspaces and request low reasoning effort.
 

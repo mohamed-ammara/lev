@@ -8,6 +8,8 @@ import {
   mkdirSync,
   readFileSync,
   existsSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -28,12 +30,17 @@ function fixture(t) {
   const file = join(root, ".lev", "config.json");
   const home = join(root, ".codex2");
   mkdirSync(home);
-  const run = (command, input = "", env = {}) => {
+  const run = (command, input = "", env = {}, directory = cwd) => {
     const result = spawnSync(
       process.execPath,
-      ["--import", "./test/mock-codex.mjs", "src/cli.mjs", command],
+      [
+        "--import",
+        new URL("./mock-codex.mjs", import.meta.url).href,
+        join(cwd, "src/cli.mjs"),
+        command,
+      ],
       {
-        cwd,
+        cwd: directory,
         input,
         encoding: "utf8",
         timeout: 12000,
@@ -55,6 +62,114 @@ function fixture(t) {
   };
   return { root, home, file, run };
 }
+
+test("doctor warns about global instructions and setup preserves the clean profile check", (t) => {
+  const { root, home, run } = fixture(t);
+  writeFileSync(join(home, "AGENTS.md"), "private sentinel");
+  const normal = run("doctor", "", { CODEX_HOME: home });
+  assert.equal(normal.status, 0);
+  assert.match(normal.stderr, /global instructions/);
+  assert.doesNotMatch(normal.stderr, /private sentinel/);
+  const strict = { LUNA_REQUIRE_CLEAN_PROFILE: "1" };
+  assert.equal(run("doctor", "", { ...strict, CODEX_HOME: home }).status, 1);
+  assert.equal(
+    run("doctor", "", { LUNA_REQUIRE_CLEAN_PROFILE: "typo" }).status,
+    1,
+  );
+  const setup = run("setup", root + "\ninherit\ny\n", strict);
+  assert.equal(setup.status, 0, setup.stderr);
+  const entry = JSON.parse(setup.stdout.slice(setup.stdout.indexOf("{")))
+    .mcpServers.lev;
+  assert.equal(entry.env.LUNA_REQUIRE_CLEAN_PROFILE, "1");
+});
+
+test("setup checks the default profile, never the workspace, for empty CODEX_HOME", (t) => {
+  const { root, run, file } = fixture(t);
+  const dir = join(root, ".codex");
+  mkdirSync(dir);
+  const strict = { LUNA_REQUIRE_CLEAN_PROFILE: "1" };
+  const chooseDefault = (env) => run("setup", "1\ninherit\nn\n", env, root);
+  writeFileSync(join(root, "AGENTS.md"), "workspace");
+  assert.equal(chooseDefault(strict).status, 0);
+  rmSync(join(root, "AGENTS.md"));
+  for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+    writeFileSync(join(dir, name), "private marker");
+    for (const command of ["doctor", "setup"]) {
+      const invoke = (env) =>
+        command === "setup" ? chooseDefault(env) : run("doctor", "", env, root);
+      for (const [env, status] of [
+        [{}, 0],
+        [strict, 1],
+      ]) {
+        const result = invoke(env);
+        assert.equal(result.status, status);
+        assert.match(result.stderr, /global instructions/);
+        assert.doesNotMatch(result.stderr, /private marker/);
+      }
+    }
+    rmSync(join(dir, name));
+  }
+  assert.equal(existsSync(file), false);
+});
+
+test("invalid clean-profile settings fail before prompts, protocol or authentication", (t) => {
+  const { run } = fixture(t);
+  for (const value of ["typo", ""]) {
+    const env = { LUNA_REQUIRE_CLEAN_PROFILE: value, FAKE_CODEX: "out" };
+    for (const command of ["setup", "doctor", "serve"]) {
+      const r = run(command, "", env);
+      assert.equal(r.status, 1);
+      assert.equal(r.stdout, "");
+      assert.equal(
+        r.stderr.trim(),
+        "Lev: Set LUNA_REQUIRE_CLEAN_PROFILE to 0 or 1.",
+      );
+    }
+    for (const command of ["--help", "-v"])
+      assert.equal(run(command, "", env).status, 0);
+  }
+});
+
+test(
+  "POSIX checks and launches the same profile through a symlink followed by ..",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { root, file, run } = fixture(t);
+    const target = join(root, "other", "profile");
+    mkdirSync(target, { recursive: true });
+    mkdirSync(join(root, "profile"));
+    mkdirSync(join(root, "other", "sub"));
+    symlinkSync(join(root, "other", "sub"), join(root, "link"));
+    const raw = root + "/link/../profile";
+    const home = realpathSync.native(target);
+    const env = {
+      CODEX_HOME: raw,
+      EXPECT_HOME: home,
+      LUNA_REQUIRE_CLEAN_PROFILE: "1",
+    };
+    assert.equal(profiles(root, raw)[0], home);
+    assert.equal(settings(env, file).home, home);
+    saveSettings({ home: raw }, file);
+    assert.equal(settings({}, file).home, home);
+    assert.equal(run("doctor", "", env).status, 0);
+    const repaired = run("setup", raw + "\ninherit\nn\n", {
+      ...env,
+      CODEX_HOME: root + "/stale/../gone",
+    });
+    assert.equal(repaired.status, 0, repaired.stderr);
+    assert.match(repaired.stdout, /Environment variables override/);
+    const marker = join(target, "AGENTS.md");
+    writeFileSync(marker, "private marker");
+    assert.match(run("doctor", "", env).stderr, /global instructions/);
+    // A symlink loop makes stat fail even under privileged test accounts.
+    rmSync(marker);
+    symlinkSync(marker, marker);
+    const blocked = run("doctor", "", env);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /global instructions/);
+    assert.doesNotMatch(blocked.stderr, /ELOOP|lev-test-/);
+  },
+);
 
 test("profile choices require existing directories and configuration rejects unknown keys", (t) => {
   const { root, home, file, run } = fixture(t);

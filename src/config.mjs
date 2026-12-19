@@ -6,6 +6,7 @@ import {
   constants,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   mkdirSync,
   writeFileSync,
@@ -16,6 +17,35 @@ import { randomUUID } from "node:crypto";
 
 export const settingsPath = join(homedir(), ".lev", "config.json");
 export const model = "gpt-6-luna";
+export const globalInstructions =
+  "Codex profile may supply global instructions. Select a CODEX_HOME without AGENTS.md or AGENTS.override.md for Lev.";
+
+export function requireCleanProfile() {
+  const value = process.env.LUNA_REQUIRE_CLEAN_PROFILE ?? "0";
+  if (value !== "0" && value !== "1")
+    throw Error("Set LUNA_REQUIRE_CLEAN_PROFILE to 0 or 1.");
+  return value === "1";
+}
+
+// Codex reads global instructions on every turn even with project docs disabled.
+// Check metadata only. Never edit a profile or copy its credentials.
+export function checkProfile(home, warn = false) {
+  const strict = requireCleanProfile();
+  if (!warn && !strict) return;
+  const dir = home || join(homedir(), ".codex");
+  for (const name of ["AGENTS.override.md", "AGENTS.md"]) {
+    try {
+      if (!statSync(join(dir, name), { throwIfNoEntry: false })?.isFile())
+        continue;
+    } catch {
+      // If the profile cannot be checked, do not claim it is clean.
+    }
+    if (strict) throw Error(globalInstructions);
+    console.error("Warning: " + globalInstructions);
+    return;
+  }
+}
+
 export function environment(home) {
   const env = { ...process.env };
   for (const key of Object.keys(env))
@@ -29,9 +59,22 @@ export function environment(home) {
   return env;
 }
 
+// On POSIX, link/.. follows the symlink before ascending. path.join and
+// path.resolve would drop both components without consulting the filesystem.
+function profilePath(path) {
+  return process.platform !== "win32" && path.split("/").includes("..")
+    ? realpathSync.native(path)
+    : path;
+}
+
 export function profileKey(path) {
-  const absolute = resolve(path);
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  try {
+    const absolute = resolve(profilePath(path));
+    return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  } catch {
+    // A stale environment override cannot match a valid setup selection.
+    return undefined;
+  }
 }
 export function profiles(home = homedir(), current = process.env.CODEX_HOME) {
   let entries;
@@ -59,8 +102,9 @@ export function profiles(home = homedir(), current = process.env.CODEX_HOME) {
   if (current && isAbsolute(current)) {
     try {
       if (statSync(current).isDirectory()) {
-        paths.delete(profileKey(current));
-        return [resolve(current), ...paths.values()];
+        const dir = resolve(profilePath(current));
+        paths.delete(profileKey(dir));
+        return [dir, ...paths.values()];
       }
     } catch {
       // Missing or inaccessible profiles are never offered as choices.
@@ -105,7 +149,7 @@ export function validate(home, tier) {
     throw Error(
       "Set LUNA_SERVICE_TIER to standard or priority, or run lev setup.",
     );
-  return { home, tier };
+  return { home: home ? profilePath(home) : undefined, tier };
 }
 export function saveSettings({ home, tier }, file = settingsPath) {
   const dir = join(file, "..");

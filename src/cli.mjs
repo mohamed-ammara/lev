@@ -4,10 +4,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   codexCommand,
+  checkProfile,
   diagnosticError,
   environment,
   profileKey,
   profiles,
+  requireCleanProfile,
   settings,
   settingsPath,
   saveSettings,
@@ -18,6 +20,7 @@ import { workerLimit } from "./work-queue.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
+  checkProfile(config.home, true);
   const [command, args, source] = await codexCommand(undefined, config.home);
   try {
     const version = execFileSync(command, [...args, "--version"], {
@@ -93,6 +96,8 @@ async function setup(limit) {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_REQUIRE_CLEAN_PROFILE !== undefined)
+      env.LUNA_REQUIRE_CLEAN_PROFILE = process.env.LUNA_REQUIRE_CLEAN_PROFILE;
     if (process.env.LUNA_MAX_WORKERS !== undefined)
       env.LUNA_MAX_WORKERS = String(limit);
     const entry = {
@@ -122,6 +127,7 @@ try {
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
+      requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "--version":

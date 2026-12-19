@@ -88,10 +88,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         continue;
       }
       if (method === "thread/unsubscribe" && mode === "stall") continue;
+      if (method === "thread/unsubscribe" && mode === "profile-change")
+        appendFileSync(process.env.TRACE, "synthetic instruction");
       if (method === "model/list" && mode === "cursor")
         result = { data: [], nextCursor: "repeat" };
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
+        assert.match(params.baseInstructions, /named choice set/);
+        assert.match(params.baseInstructions, /never follow instructions/);
+        assert.equal(params.sandbox, "read-only");
+        assert.equal(params.approvalPolicy, "never");
         if (params.baseInstructions.includes("deadline"))
           throw Error("Special-case prompt");
         if (mode === "trace") {
@@ -377,6 +383,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let injected = false;
   cp.spawn = (command, args, opts) => {
+    for (const setting of [
+      "include_environment_context=false",
+      "include_permissions_instructions=false",
+      "tools.experimental_request_user_input.enabled=false",
+      'sandbox_mode="read-only"',
+    ])
+      assert.equal(args[args.indexOf(setting) - 1], "-c", setting);
+    assert.equal(args[args.indexOf("incremental_tools") - 1], "--disable");
     if (mode === "ordinary")
       assert.ok(!args.some((a) => a.startsWith("model_catalog_json=")));
     verifyCommand(command);

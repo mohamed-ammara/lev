@@ -1,6 +1,12 @@
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
-import { settings, missingCLI, discoveryFailed } from "./config.mjs";
+import {
+  settings,
+  missingCLI,
+  discoveryFailed,
+  globalInstructions,
+  requireCleanProfile,
+} from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
@@ -8,6 +14,7 @@ import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
 import { once } from "node:events";
 let workers;
 try {
+  requireCleanProfile();
   workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
 } catch (e) {
   console.error("Lev: " + e.message);
@@ -58,6 +65,7 @@ function publicError(e, home) {
   if (
     [
       missingCLI,
+      globalInstructions,
       discoveryFailed,
       "Luna timed out",
       "Invalid batch JSON",

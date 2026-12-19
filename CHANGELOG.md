@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 - 2026-12-19
+
+- Reduce Codex prompt overhead by omitting environment and permission messages and disabling two unused tool features.
+- Warn about global Codex instruction files during setup and diagnostics. Set `LUNA_REQUIRE_CLEAN_PROFILE=1` to reject profiles with those files before worker discovery and recheck before each batch.
+- Treat an empty `CODEX_HOME` as unset and resolve POSIX paths containing `..` through the filesystem so Lev checks the same profile it passes to Codex.
+
 ## 1.2.2 - 2026-12-18
 
 - Contain worker pipe failures, bound shutdown waits and let cancellation interrupt worker replacement.
