@@ -6,6 +6,7 @@ import { MAX_FRAME, checkOutput } from "../src/limits.mjs";
 import { validateItems } from "../src/tools.mjs";
 import { workerLimit, planJobs } from "../src/work-queue.mjs";
 import { version } from "../src/version.mjs";
+import { publicMessages } from "../src/config.mjs";
 
 function main() {
   const limit = workerLimit(process.env.LUNA_MAX_WORKERS);
@@ -56,6 +57,7 @@ function main() {
     console.log(
       JSON.stringify({
         batches: jobs.length,
+        publicMessages,
         frame,
         expected: rows.map((row) => row.expected),
       }),

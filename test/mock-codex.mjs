@@ -30,6 +30,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         continue;
       }
       let result = {};
+      if (mode?.startsWith("fault-")) {
+        if (method === "thread/start") {
+          const first = !fs.existsSync(process.env.TRACE);
+          appendFileSync(process.env.TRACE, "thread\n");
+          if (mode === "fault-exit" && first) process.exit(1);
+          if (mode === "fault-429" || mode === "fault-503") {
+            console.log(JSON.stringify({
+              id,
+              error: {
+                data: { statusCode: Number(mode.slice(6)) },
+                message: "private service error",
+              },
+            }));
+            continue;
+          }
+        }
+        if (method === "turn/start") {
+          appendFileSync(process.env.TRACE, "turn\n");
+          if (mode === "fault-turn") {
+            console.log(JSON.stringify({ id, error: { code: 503, message: "private" } }));
+            continue;
+          }
+        }
+      }
       if (method === "account/read") {
         result.account =
           mode === "out"
@@ -202,6 +226,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
               params: { threadId: params.threadId, turnId, ...data },
             }),
           );
+        if (mode === "turn-errors") {
+          const info = {
+            rate: "rateLimitExceeded",
+            quota: "usageLimitExceeded",
+            busy: "serverOverloaded",
+            stream: { responseStreamDisconnected: { httpStatusCode: null } },
+            limited: { httpConnectionFailed: { httpStatusCode: 429 } },
+          }[flag];
+          emit("turn/completed", {
+            turn: {
+              id: turnId,
+              status: "failed",
+              error: { message: "private", codexErrorInfo: info },
+            },
+          });
+          continue;
+        }
         if (mode === "server-rpc")
           console.log(JSON.stringify({ id: "probe", method: "tool/call" }));
         if (flag === "missing-params")
@@ -423,6 +464,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       child.once("spawn", () =>
         child[mode].emit("error", Error("private pipe failure")),
       );
+    }
+    if (!injected && mode?.startsWith("late-pipe-")) {
+      injected = true;
+      const write = child.stdin.write.bind(child.stdin);
+      child.stdin.write = (line) => {
+        const sent = write(line);
+        if (JSON.parse(line).method === "turn/start")
+          process.nextTick(() => child[mode.slice(10)].emit("error", Error("private")));
+        return sent;
+      };
     }
     if (["SIGTERM", "SIGINT", "EPIPE"].includes(mode))
       child.once("spawn", () =>

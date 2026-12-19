@@ -343,3 +343,41 @@ export function diagnosticError(e, home) {
   if (authenticationFailure(e.message)) return loginError(home);
   return e;
 }
+
+// Export the same fixed diagnostic vocabulary to the offline benchmark planner.
+const cliLogin = "ChatGPT sign-in required. Run codex login for the selected profile, then lev doctor.";
+const desktopLogin = "ChatGPT sign-in required. Sign in to Codex Desktop or run codex login, then lev doctor.";
+const unknownFailure = "Judgment failed. Check your profile and run lev doctor.";
+export const publicMessages = [
+  cliLogin,
+  desktopLogin,
+  unknownFailure,
+  "Invalid Lev settings. Check the profile and run lev setup.",
+  "Codex usage limit reached. Check your plan and limits.",
+  "Codex rate limit reached. Try again later.",
+  "Codex service temporarily unavailable.",
+  "Codex connection failed.",
+  missingCLI,
+  globalInstructions,
+  discoveryFailed,
+  "Luna timed out",
+  "Invalid batch JSON",
+  "Invalid batch answer",
+  "Invalid Codex response",
+  "Unexpected Codex worker settings",
+  "Codex worker stream failed",
+  "Invalid batch answer count",
+  "Unexpected service tier",
+  "Invalid Codex completion",
+  "Requested Luna unavailable",
+  "Codex stopped. Check the CLI version and login.",
+  "Codex request failed. Check access and run lev doctor.",
+  "Cannot load the bundled model catalog. Update the Codex installation and rerun lev doctor.",
+];
+
+export function publicError(e, home) {
+  const message = e?.message;
+  if (typeof message === "string" && message.startsWith("ChatGPT sign-in required."))
+    return process.platform === "win32" && !home ? desktopLogin : cliLogin;
+  return publicMessages.includes(message) ? message : unknownFailure;
+}

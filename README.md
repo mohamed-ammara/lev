@@ -23,7 +23,11 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.4.0
+## What's new in v1.4.1
+
+Lev can replace one worker per call if it fails during startup, before sending the classification text. It never resubmits a turn. When Codex supplies the details, Lev distinguishes rate limits, usage limits, service overload and connection problems. The [measurement script](benchmarks/README.md#diagnosing-failed-trials) now records failed trials and identifies affected batches.
+
+## Task grouping in v1.4.0
 
 When you ask the same question about many texts, Lev can send the question and choices once per worker batch. Use the same question wording and choice order for the same task. You can still interleave different tasks in one `batch_judge` call. Each text gets its own label, and Lev returns labels in your original order. No configuration changes are required.
 
@@ -53,7 +57,9 @@ Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MA
 | `turbo` | 30 | Test on larger workloads where elapsed time matters. |
 | `maximum` | 50 | Experiment with high throughput on large batches of short items. |
 
-The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. We have not measured sustained use at 30–50 workers or tested those limits live on Windows. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
+The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
+
+In an [independent Windows test](benchmarks/README.md#windows-reproduction-at-30-workers) of v1.4.0, four of five calls completed at 30 workers. One failed for an unknown reason. Sustained use at 30–50 workers and live runs at 50 workers on Windows remain untested. Start with the default of 10 and measure your workload before raising it.
 
 ### Colab results
 
@@ -155,6 +161,8 @@ On the same 1,000 [Open System One Bench](https://huggingface.co/datasets/dylant
 | Estimated cost per million items with Jev 1.16 promo | $7.55 | $14.20 | 46.86% lower |
 
 **How to read the comparison.** [Lev's five Colab trials](benchmarks/README.md#grouped-prompts-on-the-original-public-sample) used 30 workers and took a median 9.74 seconds per 1,000 items. The [archived Jev run](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) took 508.7 seconds for 10,000 items with eight concurrent requests, one item per request. Only accuracy uses the same subset. The throughput ratio depends on batching, concurrency and the test environment.
+
+On Windows, the four completed calls on the same sample averaged **80.58% accuracy** and exactly **47,903 input tokens per call**. Median call time was **14.46 seconds**, equivalent to 69.17 items/s. Trial 4 failed and is excluded from these summaries.
 
 **Cost assumptions.** Lev uses your Codex subscription and counts toward its limits. The API equivalent uses [GPT-6 Luna rates](https://developers.openai.com/api/docs/models) of $0.10 per million input tokens and $0.50 per million output tokens, without cache discounts. Lev averaged 47.903 input and 5.516 output tokens per item. All differences use unrounded values.
 
@@ -269,7 +277,9 @@ Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inpu
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. Lev waits up to two seconds for a retiring worker to release its pipes. Detached descendants can outlive the launcher. An abrupt process kill bypasses cleanup.
 
-Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded input. The timeout increases gradually with item count or input size, reaching 180 seconds at 100 items or 128 KiB, whichever comes first. Above 300 items, the allowance is 0.6 seconds per item, up to 300 seconds. Allow extra client time for multiple batches. A failed batch stops new assignments and Lev waits for work in flight. It returns an error without partial results or automatic retries. Split large calls when working with long texts or tight timeouts.
+Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded input. The timeout increases gradually with item count or input size, reaching 180 seconds at 100 items or 128 KiB, whichever comes first. Above 300 items, the allowance is 0.6 seconds per item, up to 300 seconds. Allow extra client time for multiple batches. Split large calls when working with long texts or tight timeouts.
+
+During initialization or thread creation, a worker exit, broken pipe, or reported service overload or HTTP 502–504 can trigger one replacement across the entire call. The replacement shares the original batch deadline. Lev does not retry authentication failures, rate limits, timeouts, invalid answers or any turn once submission begins. When a batch fails, Lev stops assigning work, waits for outstanding batches and returns an error without partial labels. Manually repeating a failed call can consume additional quota.
 
 ## Configuration and privacy
 
@@ -278,7 +288,7 @@ Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded 
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
-| `LUNA_METER` | Set to `1` to write validated token counts and tier to stderr for each metered batch. Missing or invalid records are omitted. Leave unset to disable. |
+| `LUNA_METER` | Set to `1` for JSON lines on stderr. Usage records contain validated token counts and tier. Separate `batch_failure` records describe failed attempts, including recovered ones. Leave unset to disable. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
 Lev asks Codex to omit environment and permission messages and disables unused tool features. Codex can still include global instructions from the selected profile. These instructions can add tokens or influence labels. By default, `lev doctor` and `lev setup` warn when they detect either file.

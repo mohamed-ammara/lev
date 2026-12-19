@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1 - 2026-12-19
+
+- Allow one replacement worker per call for a transient initialization or thread startup failure, within the original batch deadline. Lev never retries a submitted turn.
+- Distinguish reported Codex rate limits, usage limits, service overload and connection failures. Include sanitized batch and worker diagnostics in optional metering.
+- Preserve failed trials in the Python benchmark's JSON output with a nonzero exit status, elapsed call time and null accuracy and token totals.
+- Document a separate Windows reproduction of the v1.4.0 public benchmark, including the failed trial.
+
 ## 1.4.0 - 2026-12-19
 
 - Group matching questions and ordered choices when the existing batch count and size limits allow it. Restore labels to their original positions before returning results.

@@ -261,14 +261,80 @@ for (const [flag, pattern] of [
     assert.equal(out[1].result.structuredContent.label, "yes");
   });
 }
-test("worker stream failures affect one call and leave the queue usable", (t) => {
+test("a single worker startup fault recovers before submitting the prompt", (t) => {
+  for (const mode of ["stdin", "stdout", "stderr", "fault-exit"]) {
+    const { env, run } = fixture(t, mode);
+    const { out, stderr } = run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes");
+    const [failure, usage] = stderr.trim().split("\n").map(JSON.parse);
+    assert.equal(failure.retry, true);
+    assert.equal(failure.phase, mode === "fault-exit" ? "thread" : "initialize");
+    assert.equal(usage.input_tokens, 19);
+    assert.doesNotMatch(stderr, /private/);
+    if (mode === "fault-exit")
+      assert.equal(readFileSync(env.TRACE, "utf8"), "thread\nthread\nturn\n");
+  }
+});
+
+test("one replacement per call, no replay after submission or on throttling", (t) => {
+  for (const [mode, trace, pattern] of [
+    ["fault-503", "thread\nthread\n", /temporarily unavailable/],
+    ["fault-429", "thread\n", /rate limit/],
+    ["fault-turn", "thread\nturn\n", /temporarily unavailable/],
+  ]) {
+    const { env, run } = fixture(t, mode);
+    const { out, stderr } = run([call(1, "private")]);
+    assert.match(out[0].result.content[0].text, pattern);
+    assert.doesNotMatch(stderr + JSON.stringify(out), /private/);
+    assert.equal(readFileSync(env.TRACE, "utf8"), trace);
+    const failures = stderr.trim().split("\n").map(JSON.parse);
+    assert.deepEqual(failures.map(f => f.retry), mode === "fault-503" ? [true, false] : [false]);
+    assert.equal(failures.at(-1).attempt, failures.length);
+  }
+  const { env, run } = fixture(t, "fault-503");
+  const { out, stderr } = run([packet(1, "tools/call", {
+    name: "batch_judge",
+    arguments: { items: Array(26).fill({ question: "?", text: "private" }) },
+  })]);
+  assert.equal(out[0].result.isError, true);
+  const failures = stderr.trim().split("\n").map(JSON.parse);
+  assert.equal(failures.length, 3);
+  assert.equal(failures.filter(f => f.retry).length, 1);
+  assert.equal(readFileSync(env.TRACE, "utf8"), "thread\n".repeat(3));
+});
+
+test("structured turn failures give safe, specific diagnoses without replay", (t) => {
+  const cases = [
+    ["rate", /rate limit/],
+    ["quota", /usage limit/],
+    ["busy", /temporarily unavailable/],
+    ["stream", /connection failed/],
+    ["limited", /rate limit/],
+  ];
+  const { out, stderr } = fixture(t, "turn-errors").run(
+    cases.map(([flag], i) => call(i + 1, flag)),
+  );
+  const failures = stderr.trim().split("\n").map(JSON.parse);
+  assert.equal(failures.length, cases.length);
+  assert.doesNotMatch(stderr + JSON.stringify(out), /private/);
+  for (const [i, [, pattern]] of cases.entries()) {
+    assert.match(out[i].result.content[0].text, pattern);
+    assert.match(failures[i].batch_failure, pattern);
+    assert.equal(failures[i].retry, false);
+  }
+});
+
+test("worker stream failures after turn submission leave the queue usable", (t) => {
   for (const stream of ["stdin", "stdout", "stderr"]) {
-    const { out, stderr } = fixture(t, stream).run([
+    const { out, stderr } = fixture(t, "late-pipe-" + stream).run([
       call(1, "hang"),
       call(2, "ok"),
     ]);
     assert.equal(out[0].result.content[0].text, "Codex worker stream failed");
     assert.equal(out[1].result.structuredContent.label, "yes");
+    const failure = JSON.parse(stderr.split("\n")[0]);
+    assert.equal(failure.phase, "turn");
+    assert.equal(failure.retry, false);
     assert.doesNotMatch(stderr, /private/);
   }
 });
@@ -602,11 +668,12 @@ test("private upstream diagnostics and home paths never reach tool results", (t)
   for (const mode of ["rpc-private", "turn-private", "out"]) {
     const { env, root, run } = fixture(t, mode);
     env.CODEX_HOME = root;
-    const { out } = run([call(1, "ok")]);
+    const { out, stderr } = run([call(1, "ok")]);
     assert.equal(out[0].result.isError, true);
     const message = out[0].result.content[0].text;
-    assert.ok(!message.includes(root));
-    assert.doesNotMatch(message, /PrivatePath|private@example/);
+    assert.ok(!(message + stderr).includes(root));
+    assert.doesNotMatch(message + stderr, /PrivatePath|private@example/);
+    assert.equal(JSON.parse(stderr).batch_failure, message);
   }
 });
 

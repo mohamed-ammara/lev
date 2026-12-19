@@ -1,12 +1,6 @@
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
-import {
-  settings,
-  missingCLI,
-  discoveryFailed,
-  globalInstructions,
-  requireCleanProfile,
-} from "./config.mjs";
+import { settings, publicError, requireCleanProfile } from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
@@ -53,38 +47,6 @@ let queue = Promise.resolve(),
   stopping = false,
   queuedBytes = 0,
   phase = "new";
-
-// Only these fixed messages can cross the worker/client boundary.
-function publicError(e, home) {
-  const message = e?.message;
-  if (typeof message !== "string") return "Judgment failed. Run lev doctor.";
-  if (message.startsWith("ChatGPT sign-in required."))
-    return process.platform === "win32" && !home
-      ? "ChatGPT sign-in required. Sign in to Codex Desktop or run codex login, then lev doctor."
-      : "ChatGPT sign-in required. Run codex login for the selected profile, then lev doctor.";
-  if (
-    [
-      missingCLI,
-      globalInstructions,
-      discoveryFailed,
-      "Luna timed out",
-      "Invalid batch JSON",
-      "Invalid batch answer",
-      "Invalid Codex response",
-      "Unexpected Codex worker settings",
-      "Codex worker stream failed",
-      "Invalid batch answer count",
-      "Unexpected service tier",
-      "Invalid Codex completion",
-      "Requested Luna unavailable",
-      "Codex stopped. Check the CLI version and login.",
-      "Codex request failed. Check access and run lev doctor.",
-      "Cannot load the bundled model catalog. Update the Codex installation and rerun lev doctor.",
-    ].includes(message)
-  )
-    return message;
-  return "Judgment failed. Check your profile and run lev doctor.";
-}
 
 // Admission captures preferences before the call can wait behind another turn.
 function enqueue(id, params, bytes) {
@@ -152,6 +114,11 @@ async function runQueue() {
       const labels = await runJobs(jobs, workers, {
         config,
         signal,
+        onFailure(e, details) {
+          if (process.env.LUNA_METER !== "1") return;
+          const reason = publicError(e, config.home);
+          console.error(JSON.stringify({ batch_failure: reason, ...details }));
+        },
         progress: identifier(progressToken)
           ? (progress, total) =>
               send({

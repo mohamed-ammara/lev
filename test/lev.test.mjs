@@ -323,6 +323,42 @@ test("worker caps preserve unique labels across waves, rounding and byte splits"
   }
 });
 
+test("recovery preserves the batch deadline and reports progress only once", async () => {
+  const jobs = [[{ choices: ["yes", "no"] }]];
+  for (const action of ["recover", "cancel", "expired"]) {
+    const controller = new AbortController();
+    const progress = [];
+    const deadline = action === "expired" ? 0 : performance.now() + 30000;
+    let runs = 0;
+    const pool = [{
+      async run(group, meter, config, signal, attempt) {
+        if (++runs === 1) {
+          Object.assign(attempt, { deadline, phase: "initialize", retryable: true });
+          throw Error("startup failure");
+        }
+        assert.equal(attempt.deadline, deadline);
+        return '["yes"]';
+      },
+    }];
+    const result = runJobs(jobs, pool, {
+      signal: controller.signal,
+      progress: (n) => progress.push(n),
+      onFailure() {
+        if (action === "cancel") controller.abort();
+      },
+    });
+    if (action === "recover") {
+      assert.deepEqual(await result, ["yes"]);
+      assert.equal(runs, 2);
+      assert.deepEqual(progress, [1]);
+    } else {
+      await assert.rejects(result, action === "expired" ? /startup failure/ : /abort/i);
+      assert.equal(runs, 1);
+      assert.deepEqual(progress, []);
+    }
+  }
+});
+
 test("Adaptive sizing for 1 to 10,000 items", async () => {
   assert.equal(workers.length, 10);
   for (const invalid of [0, -1, 1.5, NaN, Infinity])

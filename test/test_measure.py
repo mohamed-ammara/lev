@@ -2,6 +2,10 @@
 import io
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +14,68 @@ from benchmarks import measure
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_only_safe_reasons_reach_the_report(self):
+        messages = ["Luna timed out"]
+        for reply, reason in [
+            ({"id": 1, "error": {"code": -32000, "message": "private"}}, "queue full"),
+            ({"id": 1, "result": {"isError": True, "content": [{"text": "Luna timed out"}]}}, "timed out"),
+            ({"id": 1, "result": {"isError": True, "content": [{"text": "private"}]}}, "Unrecognized"),
+            ({"id": 2, "result": {"content": ["private"]}}, "response ID"),
+            ({"id": True, "result": {}}, "response ID"),
+            ({"id": 1, "result": None}, "invalid result"),
+        ]:
+            with self.assertRaisesRegex(measure.TrialError, reason) as caught:
+                measure.response(json.dumps(reply).encode(), "tools/call", 1, messages)
+            self.assertNotIn("private", str(caught.exception))
+        with self.assertRaisesRegex(measure.TrialError, "invalid JSON"):
+            measure.response(b"private", "tools/call", 1, messages)
+        with self.assertRaisesRegex(measure.TrialError, "stopped"):
+            measure.response(b"", "tools/call", 1, messages)
+
+    def test_recovered_attempt_does_not_count_as_an_extra_batch(self):
+        usage = dict(input_tokens=19, cached_input_tokens=2, output_tokens=3)
+        event = dict(batch_failure="Codex worker stream failed", batch=1, worker=1,
+                     attempt=1, phase="initialize", elapsed_ms=104, retry=True)
+        records = [event | dict(secret="private"), event | dict(batch_failure="private"),
+                   event | dict(phase="private"), event | dict(worker=True), usage]
+        log = [json.dumps(row).encode() for row in records]
+        report = measure.metering(log, 1, [event["batch_failure"]])
+        self.assertEqual(report["batch_failures"], [event])
+        self.assertTrue(report["meteringComplete"])
+        self.assertEqual(report["input_tokens"], 19)
+        failed = measure.metering(log, 1, [event["batch_failure"]], failed=True)
+        self.assertFalse(failed["meteringComplete"])
+        self.assertIsNone(failed["input_tokens"])
+
+    def test_failed_trial_emits_json_and_exits_nonzero(self):
+        # Run the actual measurement CLI and Lev with the offline app-server fixture.
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root)
+            exe = home / ("app/resources/codex.exe" if os.name == "nt" else "codex")
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch(mode=0o755)
+            dataset = home / "sample.json"
+            row = dict(question="private", text="ok", expected="yes")
+            dataset.write_text(json.dumps([row | dict(text="bad")] + [row] * 25))
+            env = dict(os.environ, HOME=root, USERPROFILE=root, CODEX_HOME="",
+                       LUNA_REQUIRE_CLEAN_PROFILE="0", LUNA_MAX_WORKERS="2",
+                       NODE_OPTIONS="--import=./test/mock-codex.mjs", FAKE_CODEX="ok")
+            proc = subprocess.run([sys.executable, "-B", "benchmarks/measure.py", str(dataset), "--live"],
+                                  env=env, capture_output=True, timeout=30)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertNotIn(b"private", proc.stderr)
+        self.assertNotIn(b"Traceback", proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["error"], "tools/call: Invalid batch JSON")
+        self.assertGreater(report["seconds"], 0)
+        self.assertIsNone(report["correct"])
+        self.assertFalse(report["meteringComplete"])
+        self.assertIsNone(report["input_tokens"])
+        self.assertEqual((report["expected_batches"], report["metered_batches"]), (2, 1))
+        failure, = report["batch_failures"]
+        self.assertEqual((failure["batch"], failure["worker"], failure["phase"]), (1, 1, "decode"))
+        self.assertFalse(failure["retry"])
+
     def test_missing_invalid_or_partial_records_suppress_all_totals(self):
         good = dict(input_tokens=19, cached_input_tokens=2, output_tokens=3)
         record = json.dumps(good).encode()

@@ -165,25 +165,50 @@ export async function bulk(items, workers, options = {}) {
 export async function runJobs(
   jobs,
   workers,
-  { rounds = false, record, config, signal, progress } = {},
+  { rounds = false, record, config, signal, progress, onFailure } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
   let completed = 0;
+  // Limit recovery to one extra worker launch across all batches in this call.
+  let retryAvailable = true;
   const start = performance.now();
   const blocks = await schedule(
     jobs,
     async (group, slot, index) => {
-      signal?.throwIfAborted();
       const began = performance.now();
-      let usage;
-      const raw = await workers[slot].run(
-        group,
-        (info) => {
-          usage = info;
-        },
-        config,
-        signal,
-      );
+      let usage, raw, deadline;
+      for (let number = 1; ; number++) {
+        signal?.throwIfAborted();
+        const attempt = { phase: "startup", deadline };
+        try {
+          raw = await workers[slot].run(
+            group,
+            (info) => {
+              usage = info;
+            },
+            config,
+            signal,
+            attempt,
+          );
+          break;
+        } catch (error) {
+          signal?.throwIfAborted();
+          const now = performance.now();
+          deadline = attempt.deadline;
+          const retry =
+            retryAvailable && attempt.retryable === true && now < deadline;
+          retryAvailable = false;
+          onFailure?.(error, {
+            batch: index + 1,
+            worker: slot + 1,
+            attempt: number,
+            phase: attempt.phase,
+            elapsed_ms: Math.round(now - began),
+            retry,
+          });
+          if (!retry) throw error;
+        }
+      }
       signal?.throwIfAborted();
       const labels = JSON.parse(raw);
       if (

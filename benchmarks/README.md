@@ -22,6 +22,22 @@ Each call used 30 workers and 30 batches with Luna Low on Standard. All 150 batc
 
 Lev returned 4,036 correct labels in 5,000 judgments. The [archived Jev predictions](label-results.json) scored 788 correct on the 1,000 matching rows in one pass. We used Lev's median call time and the [Jev benchmark's full wall time](https://github.com/zhlei07/open-system-one/blob/c0217891a36e3d468a7a8feb409fc1f90ae2f92d/out/jev.json) for throughput. Jev timing and token counts cover all 10,000 rows in that run.
 
+### Windows reproduction at 30 workers
+
+An independent tester reported five trials with Lev v1.4.0 at `1ba3d89` on Windows 11 Pro, a Ryzen 5 PRO 5650U (6 cores, 12 threads) and 15.31 GiB RAM. The tester used Node 24.22.1, Codex 0.179.0, Python 3.14.7, PyArrow 26.0.1 and psutil 7.2.2. They rebuilt the [original public sample](#rebuilding-the-public-sample) from all 12 verified sources and confirmed its SHA-256. Each trial used a fresh server, Luna Low on Standard, 30 workers and `measure.py --live`, with ten seconds between trials.
+
+| Trial | Correct / 1,000 | Seconds | Input | Cached | Output | Peak private MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 809 | 12.0346 | 47,903 | 0 | 5,358 | 599.52 |
+| 2 | 807 | 17.4959 | 47,903 | 1,408 | 5,684 | 616.74 |
+| 3 | 804 | 16.8804 | 47,903 | 2,432 | 5,932 | 617.77 |
+| 4 | Failed | ~19 | — | — | — | — |
+| 5 | 803 | 11.6224 | 47,903 | 0 | 5,337 | 619.12 |
+
+All four completed calls observed 30 Codex processes and metered 30 of 30 batches. Across the same 1,000 items repeated four times, 3,223 of 4,000 labels were correct (80.58%). The calls averaged 53.481 tokens per item and 613.29 MiB peak private memory. Dividing 1,000 by the median duration of 14.4575 seconds gives 69.17 items/s. The median of the four individual throughputs was 71.17 items/s.
+
+Trial 4 returned `tools/call failed`. The old helper discarded the reason. Its elapsed time was approximate and its token usage is unknown. The summaries above exclude that attempt. These five trials cannot establish a failure rate or attribute timing differences to the OS, hardware, network or service load.
+
 ### Three rounds across five workloads
 
 All 960 worker batches reported usage across 138,000 judgments. We rotated the workloads and reversed the version order for each workload between rounds. The columns show the three trials in order. Total tokens include input and output, with cached tokens already included in input.
@@ -153,6 +169,12 @@ LUNA_MAX_WORKERS=50 python benchmarks/measure.py local/mixed-10k.json --live --c
 The script selects Standard, waits two seconds after discovery, samples the process tree during the call and reads retained memory two seconds later. Sampling pauses are 50 ms or 250 ms with affinity, plus collection time. Short peaks or processes can be missed. The script validates labels, worker limits and frame size with the Node runner before starting Lev. It sends the same compact UTF-8 request. Compare `expected_batches` and `metered_batches` in the result. Missing or invalid usage yields `meteringComplete` set to false and null totals. `sampling_complete` is false when process enumeration or access restrictions prevented a full sample. The script applies `taskset` when requested and does not audit individual process masks. This script recreates the measurement procedure on the current code. The historical runs used experimental copies.
 
 [Windows memory data](windows-memory.json) lists four fresh servers followed by ten calls on one server. The 20-item run used the scheduler documents. Other inputs cycled the mixed rows. Memory is in MiB, interval in seconds and retained memory was sampled after two seconds. The original sample streams, initial small Windows trials, clone size and separate 18-call cleanup trace are unavailable as raw logs.
+
+### Diagnosing failed trials
+
+Starting with v1.4.1, capture stdout even when `measure.py` exits nonzero. A failed MCP call emits a JSON report with a sanitized `error`, elapsed `seconds`, and available sampling and batch counts. If discovery fails before the call, `seconds` is null. Failed trials have null `correct` and token totals and `meteringComplete: false`. Some batches may already have consumed quota. Keep failures in the trial log and exclude them from accuracy and speed calculations.
+
+Each entry in `batch_failures` gives the public reason, one-based batch number and worker slot, attempt number, phase, milliseconds since the batch started and whether Lev initiated a replacement. A slot can host different processes. A recovered attempt appears here even on success. Failures outside workers can leave this list empty. The helper never copies raw Codex stderr or classification inputs into these records.
 
 ## Benchmark runner
 

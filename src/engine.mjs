@@ -88,13 +88,38 @@ function cleanup(dir) {
     if (err) console.error("Lev could not remove a temporary workspace.");
   });
 }
+
+class TransientFailure extends Error {}
+
 function upstream(error) {
+  const info = error?.codexErrorInfo ?? error?.data?.codexErrorInfo;
+  const status =
+    info?.httpConnectionFailed?.httpStatusCode ??
+    info?.responseStreamConnectionFailed?.httpStatusCode ??
+    info?.responseStreamDisconnected?.httpStatusCode ??
+    info?.responseTooManyFailedAttempts?.httpStatusCode ??
+    error?.data?.statusCode ??
+    error?.code;
   if (
+    info === "unauthorized" ||
+    status === 401 ||
     error?.code === 401 ||
-    error?.data?.statusCode === 401 ||
     authenticationFailure(error?.message)
   )
     return loginError();
+  if (info === "usageLimitExceeded")
+    return Error("Codex usage limit reached. Check your plan and limits.");
+  if (info === "rateLimitExceeded" || status === 429)
+    return Error("Codex rate limit reached. Try again later.");
+  if (info === "serverOverloaded" || [502, 503, 504].includes(status))
+    return new TransientFailure("Codex service temporarily unavailable.");
+  if (
+    info?.responseStreamDisconnected ||
+    info?.responseStreamConnectionFailed ||
+    info?.httpConnectionFailed ||
+    info?.responseTooManyFailedAttempts
+  )
+    return Error("Codex connection failed.");
   return Error("Codex request failed. Check access and run lev doctor.");
 }
 
@@ -275,7 +300,8 @@ function start([command, prefix], onClose, { home, tier }, override) {
       active?.reject(error);
       stopTimers = retire(child, finish);
     }
-    const streamError = () => fail(Error("Codex worker stream failed"));
+    const streamError = () =>
+      fail(new TransientFailure("Codex worker stream failed"));
     const invalid = () => fail(Error("Invalid Codex response"));
     child.stdin.on("error", streamError);
     child.stdout.on("error", streamError);
@@ -283,7 +309,7 @@ function start([command, prefix], onClose, { home, tier }, override) {
     child.stderr.resume();
     child.on("error", fail);
     const stopped = () =>
-      fail(Error("Codex stopped. Check the CLI version and login."));
+      fail(new TransientFailure("Codex stopped. Check the CLI version and login."));
     child.on("exit", stopped);
     child.on("close", () => {
       stopped();
@@ -428,18 +454,27 @@ function start([command, prefix], onClose, { home, tier }, override) {
       }
     }
     let ready = false;
-    async function run(input, meter) {
+    async function run(input, meter, attempt) {
       const batch = batchFormat(input);
       const text = JSON.stringify(batch.input);
-      const timeout = batchTimeout(input.length, Buffer.byteLength(text));
-      const timer = setTimeout(() => fail(Error("Luna timed out")), timeout);
+      const now = performance.now();
+      const timeout =
+        attempt.deadline === undefined
+          ? batchTimeout(input.length, Buffer.byteLength(text))
+          : Math.ceil(attempt.deadline - now);
+      attempt.deadline ??= now + timeout;
+      let timer;
       try {
+        if (timeout <= 0) throw Error("Luna timed out");
+        timer = setTimeout(() => fail(Error("Luna timed out")), timeout);
         if (!ready) {
+          attempt.phase = "initialize";
           await initialize();
           ready = true;
         }
         // Recheck after initialization and between batches on warm workers.
         checkProfile(home);
+        attempt.phase = "thread";
         const result = await rpc("thread/start", {
           model,
           modelProvider: "openai",
@@ -470,10 +505,13 @@ function start([command, prefix], onClose, { home, tier }, override) {
           result.serviceTier !== (tier === "standard" ? "default" : tier)
         )
           throw Error("Unexpected service tier");
+        if (performance.now() >= attempt.deadline) throw Error("Luna timed out");
         const id = result.thread.id;
         const done = Promise.withResolvers();
         const turn = { id, ...done, early: [], bytes: 0 };
         active = turn;
+        // From this point a lost acknowledgement could hide a billable turn.
+        attempt.phase = "turn";
         const [{ answer, usage }] = await Promise.all([
           done.promise,
           rpc("turn/start", {
@@ -495,6 +533,7 @@ function start([command, prefix], onClose, { home, tier }, override) {
           }),
         ]);
         active = undefined;
+        attempt.phase = "decode";
         const decoded = batch.decode(answer);
         meterUsage(usage, result, meter);
         clearTimeout(timer);
@@ -511,6 +550,9 @@ function start([command, prefix], onClose, { home, tier }, override) {
         }
         return decoded;
       } catch (e) {
+        attempt.retryable =
+          e instanceof TransientFailure &&
+          (attempt.phase === "initialize" || attempt.phase === "thread");
         fail(e);
         throw e;
       } finally {
@@ -543,7 +585,7 @@ export function createWorker() {
     }
   }
   return {
-    async run(input, meter, config = settings(), signal) {
+    async run(input, meter, config = settings(), signal, attempt = {}) {
       if (
         worker &&
         (previous.home !== config.home || previous.tier !== config.tier)
@@ -559,9 +601,11 @@ export function createWorker() {
           const command = await codexCommand(signal, config.home);
           const override = await lookup(command, config.home, signal);
           signal?.throwIfAborted();
+          if (attempt.deadline !== undefined && performance.now() >= attempt.deadline)
+            throw Error("Luna timed out");
           worker = start(command, reset, config, override);
         }
-        return await worker.run(input, meter);
+        return await worker.run(input, meter, attempt);
       } catch (e) {
         throw diagnosticError(e, config.home);
       }
