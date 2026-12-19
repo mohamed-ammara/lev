@@ -1,5 +1,5 @@
 import { batchFormat } from "../src/batch-format.mjs";
-import { planBatch, splitJobs } from "../src/work-queue.mjs";
+import { planBatch, planJobs, splitJobs } from "../src/work-queue.mjs";
 import { validateItems } from "../src/tools.mjs";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -66,6 +66,23 @@ for (const [limit, distinct] of [[10, 1], [20, 1], [30, 30], [40, 2], [50, 1]]) 
   const payloads = jobs.map(job => JSON.stringify(batchFormat(job)));
   assert.equal(new Set(payloads).size, distinct);
 }
+// Verify the actual grouped prompt and schema sequence against the v1.4.0
+// Colab trials. The older scaling study above used the original split order.
+for (const [limit, count, hash] of [
+  [10, 20, "bd5c0e3615a0a6c0473e53ac5eae4a14c12f662742d73881641f8678801ca205"],
+  [50, 50, "24b44b1b9c4523a55ee995e8ab471f1714fe0484ec692d58a2f52276803f1420"],
+]) {
+  const jobs = planJobs(items, limit);
+  assert.equal(jobs.length, count);
+  const prompts = createHash("sha256");
+  for (const job of jobs) {
+    const { instructions, input, schema } = batchFormat(job);
+    assert.equal(job.length, items.length / count);
+    prompts.update(JSON.stringify([instructions, input, schema]));
+  }
+  assert.equal(prompts.digest("hex"), hash, "v1.4.0 prompts at " + limit);
+}
+console.log("Verified grouped synthetic prompts and schemas at 10 and 50 workers");
 const affinity = JSON.parse(readFileSync("benchmarks/colab-affinity.json"));
 assert.equal(affinity.results.length, 12);
 assert.equal(affinity.results.reduce((n, r) => n + r.incorrect, 0), 51);

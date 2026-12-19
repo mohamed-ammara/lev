@@ -79,7 +79,48 @@ export function splitJobs(items, batchSize, balanced = false) {
 
 export function planJobs(items, limit) {
   const { batchSize } = planBatch(items.length, limit);
-  return splitJobs(items, batchSize, true);
+  // Validate in input order, preserving the caller's error indices. Keep the
+  // original plan if byte or enum budgets already required extra batches.
+  const direct = splitJobs(items, batchSize, true);
+  if (direct.length < 2 || direct.length !== Math.ceil(items.length / batchSize))
+    return direct;
+
+  const tasks = new Map();
+  for (const [index, item] of items.entries()) {
+    const key = JSON.stringify([item.question, item.choices]);
+    if (!tasks.has(key)) {
+      if (tasks.size === direct.length) return direct;
+      tasks.set(key, { indices: [], count: 1 });
+    }
+    tasks.get(key).indices.push(index);
+  }
+  if (tasks.size === 1) return direct;
+
+  // Keep the same number of batches. Give each spare slot to the task
+  // with the most items per slot, breaking ties in first-seen order.
+  const groups = [...tasks.values()];
+  for (let i = groups.length; i < direct.length; i++) {
+    const largest = groups.reduce((a, b) =>
+      a.indices.length * b.count >= b.indices.length * a.count ? a : b,
+    );
+    largest.count++;
+  }
+  const grouped = [];
+  const positions = [];
+  for (const { indices, count } of groups) {
+    const size = Math.ceil(indices.length / count);
+    if (size > MAX_BATCH || size > 2 * batchSize) return direct;
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor((i * indices.length) / count);
+      const end = Math.floor(((i + 1) * indices.length) / count);
+      const job = indices.slice(start, end).map((index) => items[index]);
+      if (splitJobs(job, size).length !== 1) return direct;
+      grouped.push(job);
+    }
+    positions.push(...indices);
+  }
+  grouped.positions = positions;
+  return grouped;
 }
 
 export function adaptiveBulk(items, workers, options = {}) {
@@ -165,5 +206,9 @@ export async function runJobs(
     rounds,
     Math.min(jobs.length, workers.length),
   );
-  return blocks.flat();
+  const labels = blocks.flat();
+  if (!jobs.positions) return labels;
+  const ordered = new Array(total);
+  for (const [i, index] of jobs.positions.entries()) ordered[index] = labels[i];
+  return ordered;
 }

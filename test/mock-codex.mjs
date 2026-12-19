@@ -20,7 +20,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exitCode = code ?? 1;
     });
   } else {
-    let seq = 0;
+    let seq = 0, shared;
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
@@ -94,7 +94,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         result = { data: [], nextCursor: "repeat" };
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
-        assert.match(params.baseInstructions, /named choice set/);
+        shared = params.baseInstructions.includes("each text in items");
+        if (!shared) assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
         assert.equal(params.approvalPolicy, "never");
@@ -163,8 +164,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        const { questions, choices } = JSON.parse(params.input[0].text);
-        const flag = questions.q0.text;
+        const { questions, choices, items } = JSON.parse(params.input[0].text);
+        assert.equal(!!items, shared);
+        if (mode === "prompt-trace")
+          appendFileSync(process.env.TRACE, JSON.stringify([process.pid, shared]) + "\n");
+        if (mode === "grouped-tickets")
+          assert.equal(shared, Object.keys(items ?? questions).length > 1);
+        if (mode === "balanced-edge") {
+          assert.equal(shared, false);
+          assert.ok([250, 251].includes(Object.keys(questions).length));
+          assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
+        }
+        const flag = shared ? items[0] : questions.q0.text;
         if (flag === "hold-pipes") {
           // Outlive the launcher and keep its handles open past both kill timers.
           const orphan = cp.spawn(
@@ -207,7 +218,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           emit("item/completed", { item: { ...decoy, phase: "commentary" } });
         }
         const labels = Object.fromEntries(
-          Object.entries(questions).map(([k, q]) => [k, choices[q.choices][0]]),
+          Object.entries(items ?? questions).map(([k, q]) => [
+            k, shared ? choices[0] : choices[q.choices][0],
+          ]),
         );
         emit("item/completed", {
           item: {

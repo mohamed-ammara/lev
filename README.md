@@ -23,9 +23,15 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.3.0
+## What's new in v1.4.0
 
-Lev asks Codex to leave out environment and permission messages and disables two unused tool features. Each item still includes its full question. In our [Colab comparisons](#colab-results), these settings saved about **420 input tokens per worker batch**. The savings per item were largest in smaller batches.
+When you ask the same question about many texts, Lev can send the question and choices once per worker batch. Use the same question wording and choice order for the same task. You can still interleave different tasks in one `batch_judge` call. Each text gets its own label, and Lev returns labels in your original order. No configuration changes are required.
+
+In our [Colab comparison](#colab-results), Lev used **41.5% fewer total tokens** on a balanced public sample and **32.8% fewer** on an uneven sample. Unique questions used the same number of tokens as before. Grouping changes which texts share context, so check accuracy and latency on your own data.
+
+## Changes in v1.3.0
+
+Lev asks Codex to leave out environment and permission messages and disables two unused tool features. In our [v1.3.0 Colab comparison](#earlier-v130-comparison), these settings saved about **420 input tokens per worker batch**. The savings per item were largest in smaller batches.
 
 `lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
 
@@ -50,6 +56,22 @@ Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MA
 The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. We have not measured sustained use at 30–50 workers or tested those limits live on Windows. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
 
 ### Colab results
+
+We compared v1.3.0 with the v1.4.0 release candidate using GPT-6 Luna Low on Standard. Each row shows v1.3.0 → v1.4.0-rc.1 over three trials per version. Tokens are mean input plus output per call, time is the median, and accuracy covers all three trials.
+
+| Workload | Workers | Total tokens | Time | Accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 balanced public examples | 30 | 90,380 → 52,902 | 9.43 → 8.59 s | 77.63% → 79.87% |
+| 1,000 uneven public examples | 30 | 87,754 → 59,004 | 8.84 → 19.99 s | 79.37% → 79.60% |
+| 1,000 unique questions | 30 | 58,240 → 58,240 | 7.66 → 16.20 s | 99.80% → 99.83% |
+| 10,000 repeated items | 10 | 457,487 → 263,183 | 105.50 → 80.70 s | 98.48% → 98.34% |
+| 10,000 repeated items | 50 | 461,471 → 266,581 | 25.99 → 27.96 s | 99.73% → 100% |
+
+The uneven sample took longer in all three rounds. Accuracy rose overall but fell on AG News and Emotion. Timing also varied for unique questions even though both versions sent identical prompts and schemas.
+
+In a separate five-round test at 10 workers, the **500-item limit** gave the lowest median time among the four limits tested. The candidate used 42.5% fewer total tokens than v1.3.0, but more uncached input tokens. The workload repeated 100 synthetic items 100 times. These measurements cannot predict subscription quota savings. See the [batch-size study and trial details](benchmarks/README.md#v140-task-grouping).
+
+### Earlier v1.3.0 comparison
 
 We compared the v1.3.0 Codex settings with the previous settings using GPT-6 Luna Low on Standard. Each row shows the previous result followed by the new one. Times are medians, input tokens are means per call, and accuracy covers all trials.
 
@@ -247,9 +269,9 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.
 
-With the default limit and 1,000 short items, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
+With the default limit and 1,000 short items sharing one question and choice list, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
-Lev sends each question alongside its text, even when the question repeats. Items with identical choices in the same order share one named choice set per batch. Each item keeps its own answer key.
+The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. Repeated texts are still evaluated separately.
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 

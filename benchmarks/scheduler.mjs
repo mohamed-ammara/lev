@@ -1,11 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import {
-  adaptiveBulk,
-  bulk,
-  planBatch,
-  splitJobs,
-} from "../src/work-queue.mjs";
+import { planBatch, runJobs, splitJobs } from "../src/work-queue.mjs";
 import { workerPool, close } from "../src/engine.mjs";
 import { settings } from "../src/config.mjs";
 import { validateItems } from "../src/tools.mjs";
@@ -67,9 +62,8 @@ const options = {
 };
 try {
   const start = performance.now();
-  const labels = await (legacy
-    ? bulk(items, pool, { ...options, batchSize: 500 })
-    : adaptiveBulk(items, pool, options));
+  // Replay the reported split without applying the newer task grouping policy.
+  const labels = await runJobs(jobs, pool, options);
   const seconds = (performance.now() - start) / 1000;
   const meteredRequests = records.filter((r) =>
     ["inputTokens", "cachedInputTokens", "outputTokens"].every((k) =>

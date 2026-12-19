@@ -129,6 +129,49 @@ test("a warm worker preserves choice order across single and repeated questions"
   assert.equal(out[2].result.structuredContent.label, "yes");
 });
 
+test("one warm worker switches from direct to shared prompts and back", (t) => {
+  const { env, run } = fixture(t, "prompt-trace");
+  env.LUNA_MAX_WORKERS = "1";
+  const items = ["first", "second"].map((text) => ({
+    question: "Which team?",
+    text,
+    choices: ["support", "billing"],
+  }));
+  const { out } = run([
+    call(1, "ok"),
+    packet(2, "tools/call", { name: "batch_judge", arguments: { items } }),
+    call(3, "ok"),
+  ]);
+  assert.deepEqual(out.map((r) => r.result.structuredContent), [
+    { label: "yes" },
+    { labels: ["support", "support"] },
+    { label: "yes" },
+  ]);
+  const trace = readFileSync(env.TRACE, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const pid = trace[0][0];
+  assert.deepEqual(trace, [[pid, false], [pid, true], [pid, false]]);
+});
+
+test("MCP restores interleaved tasks with reversed choice order", (t) => {
+  const items = Array.from({ length: 120 }, (_, i) => ({
+    question: "Which team?",
+    text: "ticket " + i,
+    choices: i % 3 ? ["support", "billing"] : ["billing", "support"],
+  }));
+  const { out } = fixture(t, "grouped-tickets").run([
+    packet(1, "tools/call", { name: "batch_judge", arguments: { items } }),
+    call(2, "ok"),
+  ]);
+  assert.deepEqual(
+    out[0].result.structuredContent.labels,
+    items.map((r) => r.choices[0]),
+  );
+  assert.equal(out[1].result.structuredContent.label, "yes");
+});
+
 test("clean profile mode rejects the whole call before worker discovery", (t) => {
   const { env, root, run } = fixture(t, "trace");
   env.LUNA_REQUIRE_CLEAN_PROFILE = "1";
@@ -808,6 +851,20 @@ test("launcher passes stdin EOF to its nested worker on shutdown", (t) => {
     "yes",
   );
   assert.equal(readFileSync(env.TRACE, "utf8"), "exited 0");
+});
+
+test("historical balanced scheduler executes 20 mixed batches without regrouping", (t) => {
+  const { env } = fixture(t, "balanced-edge");
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "./test/mock-codex.mjs", "benchmarks/scheduler.mjs", "edge", "after", "--live"],
+    { env, cwd, encoding: "utf8", timeout: 20000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.batches, 20);
+  assert.equal(report.meteredRequests, 20);
 });
 
 test("scheduler suppresses all totals when a usage field is missing", (t) => {

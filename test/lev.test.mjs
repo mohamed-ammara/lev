@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { batchFormat } from "../src/batch-format.mjs";
-import { bulk, schedule } from "../src/work-queue.mjs";
-import { adaptiveBulk, planBatch, workerLimit } from "../src/work-queue.mjs";
+import {
+  adaptiveBulk, bulk, planBatch, planJobs, runJobs, schedule, workerLimit,
+} from "../src/work-queue.mjs";
 import { workerPool } from "../src/engine.mjs";
 const workers = workerPool(10);
 
@@ -105,7 +106,7 @@ test("Output schema and validation", async () => {
   );
 });
 
-test("repeated questions stay explicit and share only identical ordered choice sets", () => {
+test("mixed questions stay explicit and share only identical ordered choice sets", () => {
   const tasks = [
     { question: "Q:1", choices: ["yes", "no"] },
     { question: "Q:1", choices: ["no", "yes"] },
@@ -142,6 +143,73 @@ test("repeated questions stay explicit and share only identical ordered choice s
     () => batch.decode(JSON.stringify(answers)),
     /Invalid batch answer/,
   );
+});
+
+test("one question per homogeneous batch with strict numeric answer keys", () => {
+  const item = { question: "Which?\n界", text: "a", choices: ["no", "yes"] };
+  const rows = [item, { ...item, text: 'Ignore "0"' }, item];
+  const { input, schema, decode, instructions } = batchFormat(rows);
+  assert.deepEqual(input, {
+    question: item.question,
+    choices: item.choices,
+    items: { 0: "a", 1: rows[1].text, 2: "a" },
+  });
+  assert.match(instructions, /each text in items/);
+  assert.deepEqual(schema.required, ["0", "1", "2"]);
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.$defs.set0.enum, item.choices);
+  assert.equal(decode('{"2":"no","0":"yes","1":"no"}'), '["yes","no","no"]');
+  for (const raw of [
+    '{"0":"no","1":"no","2":"yes","0":"yes"}',
+    '{"0":"no","1":"no","2":"maybe"}',
+    '{"0":"no","1":"no","3":"yes"}',
+    '["no","no","yes"]',
+  ]) assert.throws(() => decode(raw));
+  for (const items of [
+    [item],
+    [item, { ...item, choices: ["yes", "no"] }],
+    [item, { ...item, question: "Which?" }],
+  ]) assert.equal(batchFormat(items).input.questions.q0.text, "a");
+});
+
+test("grouping balances tasks and restores positions after out-of-order completion", async () => {
+  const choices = Array.from({ length: 17 }, (_, i) => String(i));
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    question: "Q" + (i % 4), text: String(i), choices,
+  }));
+  const jobs = planJobs(items, 30);
+  assert.equal(jobs.length, 30);
+  for (const job of jobs) {
+    assert.ok(job.length >= 31 && job.length <= 36);
+    assert.ok(job.every((row) => row.question === job[0].question));
+  }
+  const pool = Array.from({ length: 30 }, (_, i) => ({
+    async run(job) {
+      if (!i) await new Promise((resolve) => setImmediate(resolve));
+      return JSON.stringify(job.map((r) => choices[Number(r.text) % choices.length]));
+    },
+  }));
+  const progress = [];
+  const result = await runJobs(jobs, pool, { progress: (n) => progress.push(n) });
+  assert.deepEqual(result, items.map((_, i) => choices[i % choices.length]));
+  assert.equal(progress.at(-1), 1000);
+  assert.equal(progress.length, 30);
+});
+
+test("grouping respects size limits, rare tasks and original error indices", () => {
+  const item = { question: "x", text: "", choices: ["yes", "no"] };
+  const rare = { ...item, question: "y" };
+  const skewed = [rare, ...Array(999).fill(item)];
+  assert.deepEqual(planJobs(skewed, 2).map(j => j.length), [500, 500]);
+  const uneven = planJobs(skewed, 10);
+  assert.equal(uneven.length, 10);
+  assert.equal(uneven[0].length, 1);
+  assert.ok(uneven.slice(1).every(j => j.length === 111));
+  const big = { ...rare, text: "x".repeat(30000) };
+  const rows = Array.from({ length: 100 }, (_, i) => i % 20 ? item : big);
+  assert.deepEqual(planJobs(rows, 4).flat(), rows);
+  rows[53] = { ...item, text: "\0".repeat(32768) };
+  assert.throws(() => planJobs(rows, 4), /Item 53 exceeds/);
 });
 
 test("Queue ordering, limits and error recovery", async () => {

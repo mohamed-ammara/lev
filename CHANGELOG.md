@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 - 2026-12-19
+
+- Group matching questions and ordered choices when the existing batch count and size limits allow it. Restore labels to their original positions before returning results.
+- Send the question and choices once per homogeneous batch. Single items and mixed batches keep the v1.3.0 format.
+- Keep the existing MCP interface, 10-worker default and 500-item batch limit. Grouping can change which texts share context, so label predictions may change.
+
 ## 1.3.0 - 2026-12-19
 
 - Reduce Codex prompt overhead by omitting environment and permission messages and disabling two unused tool features.

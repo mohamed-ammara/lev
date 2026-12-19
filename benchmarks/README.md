@@ -2,6 +2,47 @@
 
 When comparing versions, run `lev doctor` and keep the profile, worker limit, service tier and input the same. Global Codex instructions can change token counts and labels.
 
+## v1.4.0 task grouping
+
+Two Colab studies on December 19, 2026 compared v1.3.0 (`2190cde`) with v1.4.0-rc.1 using GPT-6 Luna Low on Standard, Node 24.24.0 and Codex 0.179.0. The Linux x86-64 runtime reported eight logical CPUs and 50.99 GiB RAM. Each trial started a fresh Lev server. Timing covers the MCP tool call after discovery. We waited ten seconds between trials. Both versions received identical MCP inputs, and the scorer kept expected answers out of the prompts.
+
+### Three rounds across five workloads
+
+All 960 worker batches reported usage across 138,000 judgments. We rotated the workloads and reversed the version order for each workload between rounds. The columns show the three trials in order. Total tokens include input and output, with cached tokens already included in input.
+
+| Workload | Workers | Build | Correct | Seconds | Total tokens |
+| --- | ---: | --- | --- | --- | --- |
+| Balanced public | 30 | 1.3.0 | 776 / 774 / 779 | 9.43 / 13.55 / 7.80 | 90249 / 90637 / 90253 |
+| Balanced public | 30 | 1.4.0-rc.1 | 797 / 797 / 802 | 8.59 / 9.52 / 7.28 | 52930 / 53039 / 52736 |
+| Uneven public | 30 | 1.3.0 | 793 / 795 / 793 | 8.08 / 8.84 / 9.41 | 87750 / 87755 / 87757 |
+| Uneven public | 30 | 1.4.0-rc.1 | 799 / 794 / 795 | 19.99 / 12.06 / 22.40 | 58756 / 59015 / 59241 |
+| Unique questions | 30 | 1.3.0 | 996 / 999 / 999 | 7.51 / 7.66 / 16.97 | 58240 / 58240 / 58240 |
+| Unique questions | 30 | 1.4.0-rc.1 | 995 / 1000 / 1000 | 16.71 / 16.20 / 9.64 | 58240 / 58240 / 58240 |
+| Repeated synthetic | 10 | 1.3.0 | 9544 / 10000 / 10000 | 107.60 / 104.31 / 105.50 | 457355 / 457401 / 457704 |
+| Repeated synthetic | 10 | 1.4.0-rc.1 | 10000 / 9501 / 10000 | 79.17 / 80.70 / 85.13 | 263007 / 263107 / 263435 |
+| Repeated synthetic | 50 | 1.3.0 | 9970 / 9960 / 9990 | 25.99 / 33.65 / 25.25 | 461851 / 460961 / 461602 |
+| Repeated synthetic | 50 | 1.4.0-rc.1 | 10000 / 10000 / 10000 | 28.91 / 19.59 / 27.96 | 266500 / 266725 / 266517 |
+
+The two 1,000-item public samples used bare labels from the [pinned evaluation split](#rebuilding-the-public-sample). We excluded the original sample and duplicate texts using case-insensitive matching, then sampled without replacement with seed 20261219. In SST-2, AG News, Emotion and Banking77 order, the balanced sample had 250 each and the uneven sample had 30, 180, 90 and 700. The candidate improved balanced accuracy by 2.23 percentage points. On the uneven sample, overall accuracy rose by 0.23 points, while AG News fell by 2.22 and Emotion by 1.11. Repeating the same examples limits what these differences tell us about new data.
+
+The unique workload used 1,000 distinct ticket ID questions with equal numbers of matches and near misses. Both versions produced identical prompts and schemas for this workload. Their timing difference illustrates the variability of live measurements. Each synthetic call repeated [100 items](mixed.json) in order 100 times. The candidate grouped them by ten tasks into 20 batches of 500 at ten workers or 50 batches of 200 at 50 workers.
+
+### Five rounds at ten workers
+
+We repeated the 10,000-item synthetic call with four candidate batch limits and a v1.3.0 control. Each configuration ran once in each of the five positions. All 850 batches reported usage. Times are medians and tokens are means per call. Errors cover 50,000 judgments per row.
+
+| Build | Batch sizes per call | Errors | Seconds | Total tokens | Uncached input |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1.3.0 | 20 × 500 | 1,050 | 104.99 | 457,524 | 23,628 |
+| Candidate | 50 × 200 | 0 | 83.66 | 266,415 | 67,845 |
+| Candidate | 40 × 250 | 0 | 83.33 | 265,364 | 74,775 |
+| Candidate | 30 × 333 + 10 × 1 | 0 | 84.75 | 265,745 | 106,397 |
+| Candidate | 20 × 500 | 0 | 79.64 | 263,171 | 77,704 |
+
+Only the benchmark changed batch limits. For 333 we forced three batches of 333 and one single item per task because the normal planner would balance each task into four batches of 250. Both sizes scored perfectly in that condition.
+
+Six control batches contained all 1,050 errors, including two with 450 errors each in round four. The earlier candidate trial with 499 errors used the same 500-item prompt and schema hashes as the five later perfect runs. That earlier trial had no per-batch scores. The cause remains unknown. Lev retains the 500-item ceiling. These trials cannot establish a universally optimal batch size or a reduction in subscription usage.
+
 ## v1.3.0 Codex settings
 
 We ran two comparisons on Google Colab Linux (8 logical CPUs, 51 GiB RAM) with Node 24.24.0, Codex CLI 0.179.0 and GPT-6 Luna Low on Standard. Each trial started a fresh server, completed discovery, waited two seconds and timed one `batch_judge` call. Trials were separated by a 10-second cooldown. Input counts include cached tokens.
@@ -127,7 +168,7 @@ The [raw measurements](scheduler-results.json) cover three pairs of fresh proces
 
 Elapsed time fell 54.5% for this workload. Repeated synthetic text tests scheduling and does little to measure reading comprehension. One additional end-to-end run scored 100/100 in 6.23 seconds on mixed examples and 791/1,000 in 19.18 seconds on the public set. The public workload uses ten workers under both policies.
 
-The scheduler harness always uses ten slots. For historical runs in a POSIX shell, set `export LUNA_MAX_WORKERS=10 LUNA_SERVICE_TIER=standard` before running either harness.
+The scheduler harness always uses ten slots. Both policies execute their reported splits directly, without regrouping tasks. The current engine still shares a question within an already homogeneous batch, so token counts can differ from the historical results. For historical runs in a POSIX shell, set `export LUNA_MAX_WORKERS=10 LUNA_SERVICE_TIER=standard` before running either harness.
 
 Run `node benchmarks/scheduler.mjs documents before` and `node benchmarks/scheduler.mjs documents after` for offline plans. Append `--live` to each command for real inference. Run before/after, after/before, before/after in separate processes. Substitute `edge` to compare fixed and balanced 5,001-item splits, or `mixed` for the short control. The harness replays scheduling policies with the current engine.
 
