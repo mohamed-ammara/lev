@@ -292,6 +292,7 @@ During initialization or thread creation, a worker exit, broken pipe, or reporte
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
+| `LUNA_CACHE_DIR` | Optional absolute path to a private local cache directory. Leave unset to disable. See [result caching](#result-caching). |
 | `LUNA_METER` | Defaults to `1`. Set to `0` to disable. Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. Capture stderr to retain these records. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
@@ -320,3 +321,9 @@ The original `luna.mjs` entry point remains available for existing configuration
 ## Release and license
 
 Lev is distributed from source. The package stays private to prevent accidental npm publication. See the [MIT license](LICENSE), [security guidance](SECURITY.md) and [changelog](CHANGELOG.md).
+
+### Result caching
+
+Set `LUNA_CACHE_DIR` to a trusted, private absolute directory and restart Lev to reuse results across calls and restarts. Only exact matches on text, question, ordered choices, Lev version, model, effort, profile path and configured tier qualify. Hits skip inference and emit no token record. Misses share a batch with other misses, so model context and answers can differ from an uncached run. Identical misses within a worker batch are evaluated once.
+
+Lev stores a digest, choice index and timestamp in up to 65,536 slots under `lev-v1`. Collisions evict older entries. Entries expire after seven days and can remain on disk until replaced. Digests can reveal predictable inputs through guessing. Keep the directory private and separate by account. Clear it after changing login, profile instructions or model settings. Stop Lev and remove the dedicated `lev-v1` subdirectory to purge it. Unset the variable for fresh judgments or benchmarks.

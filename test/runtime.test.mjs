@@ -1080,3 +1080,27 @@ test("benchmark gives one worker time for all twenty waves", (t) => {
     [1, 1, 20, 10000, true],
   );
 });
+
+test("persistent cache skips repeated turns and tolerates damaged records", (t) => {
+  const { env, root, run } = fixture(t);
+  env.LUNA_CACHE_DIR = join(root, "cache");
+  const dir = join(env.LUNA_CACHE_DIR, "lev-v1");
+  const request = call(1, "private sample");
+  assert.match(run([request]).stderr, /input_tokens/);
+  const hit = run([request]);
+  assert.equal(hit.out[0].result.structuredContent.label, "yes");
+  assert.equal(hit.stderr, "");
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /private sample|deadline|yes/);
+  writeFileSync(file, "{");
+  assert.match(run([request]).stderr, /input_tokens/);
+  const item = request.params.arguments;
+  const other = { ...item, choices: ["no", "yes"] };
+  const mixed = packet(2, "tools/call", { name: "batch_judge",
+    arguments: { items: [item, other, other, item] } });
+  const result = run([mixed]);
+  assert.deepEqual(result.out[0].result.structuredContent.labels, ["yes", "no", "no", "yes"]);
+  assert.equal(run([mixed]).stderr, "");
+  env.CODEX_HOME = root;
+  assert.match(run([request]).stderr, /input_tokens/);
+});

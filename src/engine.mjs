@@ -1,3 +1,4 @@
+import { cachedWorker } from "./result-cache.mjs";
 import { batchFormat } from "./batch-format.mjs";
 import { spawn, execFile } from "node:child_process";
 import { frames, MAX_FRAME } from "./limits.mjs";
@@ -623,7 +624,9 @@ export function workerPool(limit) {
     throw Error("Invalid worker count");
   if (workers && workers.length !== limit)
     throw Error("Worker limit is fixed at startup");
-  workers ??= Array.from({ length: limit }, createWorker);
+  workers ??= Array.from({ length: limit }, () =>
+    cachedWorker(createWorker(), process.env.LUNA_CACHE_DIR),
+  );
   return workers;
 }
 
