@@ -27,6 +27,8 @@ export function cleanEnv() {
       )
     )
       delete env[key];
+  delete env.LUNA_STATS;
+  delete env.LUNA_PROJECT;
   return env;
 }
 export function mockDesktop(root) {

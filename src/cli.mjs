@@ -117,6 +117,16 @@ async function setup(limit) {
 
 const [command, ...extra] = process.argv.slice(2);
 try {
+  if (command === "stats") {
+    const { stats } = await import("./stats.mjs");
+    console.log(JSON.stringify(await stats(extra), null, 2));
+  } else await dispatch();
+} catch (e) {
+  console.error("Lev: " + e.message);
+  process.exitCode = 1;
+}
+
+async function dispatch() {
   if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
   switch (command) {
     case undefined:
@@ -140,13 +150,11 @@ try {
         "lev [serve]        Start the stdio MCP server\n" +
           "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
           "lev setup          Select a profile and service tier, then print MCP configuration\n" +
+          "lev stats [today|YYYY-MM-DD|all] [project]  Read saved usage totals\n" +
           "lev --version, -v  Print the Lev version",
       );
       break;
     default:
       throw Error("Unknown command. Run lev --help.");
   }
-} catch (e) {
-  console.error("Lev: " + e.message);
-  process.exitCode = 1;
 }

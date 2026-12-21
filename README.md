@@ -303,6 +303,14 @@ Lev sends your text, questions and choices to OpenAI through Codex. Live calls c
 
 Lev uses the experimental Codex app-server interface. It reads the bundled model catalog once per active profile and uses a temporary catalog to disable code-only tooling when needed. It leaves the installed catalog unchanged. Before sending input, Lev checks the reported thread ID, OpenAI provider, model, approval policy and read-only sandbox. Lev accepts a matching turn's answer only after completion. It rejects duplicate answer keys and ignores commentary. Tool restrictions depend on Codex honoring the requested settings. Development used Codex CLI 0.178.0 and 0.179.0 on Windows. CLI changes may affect compatibility. Lev is an independent project.
 
+## Local usage history
+
+Set `LUNA_STATS=1` and restart Lev to save one summary per scheduler call to `~/.lev/usage.jsonl`. Optional `LUNA_PROJECT` groups calls under a name of 1 to 64 ASCII letters, digits, dots, hyphens or underscores. The default is `default`. Keep project names free of personal information.
+
+Run `lev stats today`, `lev stats 2026-12-21` or `lev stats all movies`. The JSON report includes project totals, completed items, failed calls and attempts, token counts, elapsed processing time and throughput. Dates use local call start time. Cached tokens are part of input. Missing telemetry and failed calls can leave totals incomplete. Check `complete` before interpreting them. Abrupt exits may leave no record.
+
+History is independent of stderr metering. No text, prompts, answers, profile paths or errors are saved. The file grows until you remove it. Stop Lev before deleting it.
+
 ## Development
 
 - [Contributing and offline tests](CONTRIBUTING.md)

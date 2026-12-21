@@ -1,3 +1,5 @@
+import { track } from "./stats.mjs";
+
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
 export function workerLimit(value = "standard") {
@@ -162,7 +164,11 @@ export async function bulk(items, workers, options = {}) {
   return runJobs(splitJobs(items, batchSize, balanced), workers, options);
 }
 
-export async function runJobs(
+export async function runJobs(jobs, workers, options = {}) {
+  return track(options, tracked => executeJobs(jobs, workers, tracked));
+}
+
+async function executeJobs(
   jobs,
   workers,
   { rounds = false, record, config, signal, progress, onFailure } = {},
@@ -220,6 +226,7 @@ export async function runJobs(
       completed += group.length;
       await progress?.(completed, total);
       record?.({
+        size: group.length,
         index,
         slot,
         start: began - start,
