@@ -174,6 +174,8 @@ async function executeJobs(
   workers,
   { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
 ) {
+  // An exact semantic diff can be resolved locally without any worker turns.
+  if (!jobs.length) return [];
   const total = jobs.reduce((n, group) => n + group.length, 0);
   if (config?.budget) workers = limitWorkers(workers, config.budget);
   let completed = 0;
