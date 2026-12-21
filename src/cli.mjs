@@ -20,6 +20,7 @@ import { inspectAccount } from "./engine.mjs";
 import { validateCacheDir } from "./result-cache.mjs";
 import { workerLimit } from "./work-queue.mjs";
 import { stats, statsProject } from "./stats.mjs";
+import { finishMeter, logRecord } from "./meter.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
@@ -130,8 +131,8 @@ async function setup(limit) {
 const [command, ...args] = process.argv.slice(2);
 const extra = command === "stats" ? [] : args;
 try {
-  if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
-  if (command === "doctor" || command === "setup") {
+  if (command !== "judge" && extra.length) throw Error("Unexpected arguments. Run lev --help.");
+  if (["doctor", "setup", "judge"].includes(command)) {
     validateCacheDir(process.env.LUNA_CACHE_DIR);
     statsProject();
   }
@@ -140,6 +141,13 @@ try {
     case "serve":
       await import("./lev.mjs");
       break;
+    case "judge": {
+      meteringEnabled();
+      requireCleanProfile();
+      const { judgeFile } = await import("./file-judge.mjs");
+      await judgeFile(extra, settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
+      break;
+    }
     case "doctor":
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
@@ -160,6 +168,7 @@ try {
     case "-h":
       console.log(
         "lev [serve]        Start the stdio MCP server\n" +
+          "lev judge INPUT --column NAME --question TEXT --output FILE [--choices yes,no] [--checkpoint DIR]\n" +
           "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
           "lev setup          Select a profile and service tier, then print MCP configuration\n" +
           "lev stats [today|YYYY-MM-DD|all] [project]  Read saved usage totals\n" +
@@ -170,6 +179,9 @@ try {
       throw Error("Unknown command. Run lev --help.");
   }
 } catch (e) {
-  console.error("Lev: " + e.message);
+  if (command === "judge") logRecord("Lev: " + e.message);
+  else console.error("Lev: " + e.message);
   process.exitCode = 1;
+} finally {
+  if (command === "judge") finishMeter();
 }
