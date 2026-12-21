@@ -48,6 +48,6 @@ Confirm that the client discovers `judge` and `batch_judge`. If a restart is nee
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ```
 
-Check that response 1 identifies Lev and response 2 lists both tools. Discovery requires no live judgment. Skip live benchmarks and classification calls during installation.
+Check that response 1 identifies Lev and response 2 lists at least these two tools. Discovery requires no live judgment. Skip live benchmarks and classification calls during installation.
 
 Tell the user which app was configured, where Lev is installed, which checks passed, and whether they need to restart or open a new session. Distinguish local discovery from confirmation inside the app. If setup is incomplete, give the exact remaining step.
