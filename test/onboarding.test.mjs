@@ -529,8 +529,10 @@ test(
         "-Command",
         script,
       ],
-      { encoding: "utf8", timeout: 15000 },
+      // Cold Windows runners can spend over 15 seconds starting PowerShell.
+      { encoding: "utf8", timeout: 60000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
     );
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), "current");
   },
