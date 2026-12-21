@@ -32,7 +32,7 @@ function options([input, ...args]) {
 }
 
 // Each completed chunk is reusable only for the same ordered model inputs.
-async function classify(items, config, workers, checkpoint) {
+export async function classify(items, config, workers, checkpoint, hooks = {}) {
   const choices = items[0].choices;
   let file;
   if (checkpoint) {
@@ -44,8 +44,10 @@ async function classify(items, config, workers, checkpoint) {
     try {
       const indices = JSON.parse(await readFile(file, "utf8"));
       if (Array.isArray(indices) && indices.length === items.length &&
-          indices.every(i => Number.isInteger(i) && i >= 0 && i < choices.length))
+          indices.every(i => Number.isInteger(i) && i >= 0 && i < choices.length)) {
+        hooks.hit?.();
         return indices.map(i => choices[i]);
+      }
       throw Error();
     } catch (e) {
       if (e.code !== "ENOENT") throw Error("Invalid checkpoint. Use a fresh checkpoint directory.");
@@ -53,7 +55,7 @@ async function classify(items, config, workers, checkpoint) {
   }
   let labels;
   try {
-    labels = await adaptiveBulk(items, workers, { config });
+    labels = await adaptiveBulk(items, workers, { config, record: hooks.record });
   } catch (e) {
     throw Error(publicError(e, config.home));
   }
