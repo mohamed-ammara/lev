@@ -12,6 +12,7 @@ export function prepare(args) {
   const task = validate({question:args.condition, text:""});
   return {
     key:"indices",
+    replyBound: { count: args.items.length, largest: args.items.length - 1 },
     items:args.items.map(text=>({...task,text})),
     finish:labels=>labels.flatMap((label,i)=>label==="yes" ? [i] : []),
   };
