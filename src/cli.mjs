@@ -17,6 +17,7 @@ import {
   validate,
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
+import { validateCacheDir } from "./result-cache.mjs";
 import { workerLimit } from "./work-queue.mjs";
 import { version } from "./version.mjs";
 
@@ -98,6 +99,8 @@ async function setup(limit) {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_CACHE_DIR !== undefined)
+      env.LUNA_CACHE_DIR = process.env.LUNA_CACHE_DIR;
     if (process.env.LUNA_METER !== undefined)
       env.LUNA_METER = process.env.LUNA_METER;
     if (process.env.LUNA_REQUIRE_CLEAN_PROFILE !== undefined)
@@ -128,9 +131,11 @@ try {
       await import("./lev.mjs");
       break;
     case "doctor":
+      validateCacheDir(process.env.LUNA_CACHE_DIR);
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
+      validateCacheDir(process.env.LUNA_CACHE_DIR);
       meteringEnabled();
       requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));

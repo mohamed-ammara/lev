@@ -96,6 +96,23 @@ test("doctor warns about global instructions and setup preserves the clean profi
   assert.equal(entry.env.LUNA_REQUIRE_CLEAN_PROFILE, "1");
 });
 
+test("cache settings are checked before startup and carried in the MCP entry", t => {
+  const { root, run, file } = fixture(t);
+  for (const command of ["setup", "doctor", "serve"]) {
+    const result = run(command, "", { LUNA_CACHE_DIR: "private-path" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /LUNA_CACHE_DIR/);
+    assert.doesNotMatch(result.stderr, /private-path/);
+    assert.equal(result.stdout, "");
+  }
+  const env = { LUNA_CACHE_DIR: join(root, "cache") };
+  const result = run("setup", "1\ninherit\ny\n", env);
+  assert.equal(result.status, 0, result.stderr);
+  const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+  assert.deepEqual(entry.env, env);
+  assert.deepEqual(JSON.parse(readFileSync(file)), {});
+});
+
 test("setup preserves explicit metering and rejects invalid values before saving", (t) => {
   const { run, file } = fixture(t);
   for (const value of ["", "typo"]) {
@@ -491,8 +508,10 @@ test(
         "-Command",
         script,
       ],
-      { encoding: "utf8", timeout: 15000 },
+      // Cold Windows runners can spend over 15 seconds starting PowerShell.
+      { encoding: "utf8", timeout: 60000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
     );
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), "current");
   },

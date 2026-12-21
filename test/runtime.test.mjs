@@ -1047,7 +1047,8 @@ test("launcher passes stdin EOF to its nested worker on shutdown", (t) => {
 });
 
 test("historical balanced scheduler executes 20 mixed batches without regrouping", (t) => {
-  const { env } = fixture(t, "balanced-edge");
+  const { env, root } = fixture(t, "balanced-edge");
+  Object.assign(env, { LUNA_CACHE_DIR: join(root, "cache"), LUNA_STATS: "1" });
   const result = spawnSync(
     process.execPath,
     ["--import", "./test/mock-codex.mjs", "benchmarks/scheduler.mjs", "edge", "after", "--live"],
@@ -1058,6 +1059,8 @@ test("historical balanced scheduler executes 20 mixed batches without regrouping
   const report = JSON.parse(result.stdout);
   assert.equal(report.batches, 20);
   assert.equal(report.meteredRequests, 20);
+  assert.equal(existsSync(env.LUNA_CACHE_DIR), false);
+  assert.equal(existsSync(join(root, ".lev", "usage.jsonl")), false);
 });
 
 test("scheduler suppresses all totals when a usage field is missing", (t) => {
@@ -1210,4 +1213,42 @@ test("benchmark gives one worker time for all twenty waves", (t) => {
     ],
     [1, 1, 20, 10000, true],
   );
+});
+
+test("cache write failures warn once without exposing the directory or dropping replies", (t) => {
+  const { env, root, run } = fixture(t);
+  env.LUNA_CACHE_DIR = join(root, "private-name");
+  writeFileSync(env.LUNA_CACHE_DIR, "");
+  const { out, stderr } = run([call(1, "ok"), call(2, "ok")]);
+  assert.deepEqual(out.map(r => r.result.structuredContent.label), ["yes", "yes"]);
+  assert.equal(stderr.match(/cache unavailable/g).length, 1);
+  assert.doesNotMatch(stderr, /private-name/);
+});
+
+test("persistent cache skips repeated turns and tolerates damaged records", (t) => {
+  const { env, root, run } = fixture(t);
+  env.LUNA_CACHE_DIR = join(root, "cache");
+  const dir = join(env.LUNA_CACHE_DIR, "lev-v1");
+  const request = call(1, "private sample");
+  assert.match(run([request]).stderr, /input_tokens/);
+  const hit = run([request]);
+  assert.equal(hit.out[0].result.structuredContent.label, "yes");
+  assert.equal(hit.stderr, "");
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /private sample|deadline|yes/);
+  for (const broken of ["{", "null"]) {
+    writeFileSync(file, broken);
+    const { stderr } = run([request]);
+    assert.match(stderr, /input_tokens/);
+    assert.doesNotMatch(stderr, /cache unavailable/);
+  }
+  const item = request.params.arguments;
+  const other = { ...item, choices: ["no", "yes"] };
+  const mixed = packet(2, "tools/call", { name: "batch_judge",
+    arguments: { items: [item, other, other, item] } });
+  const result = run([mixed]);
+  assert.deepEqual(result.out[0].result.structuredContent.labels, ["yes", "no", "no", "yes"]);
+  assert.equal(run([mixed]).stderr, "");
+  env.CODEX_HOME = root;
+  assert.match(run([request]).stderr, /input_tokens/);
 });

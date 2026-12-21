@@ -37,6 +37,10 @@ const rows =
 const items = validateItems({
   items: rows.map(({ expected, ...item }) => item),
 });
+// This runner uses the scheduler directly, without spawning the MCP server.
+// Keep the historical workload independent of local cache and history settings.
+delete process.env.LUNA_CACHE_DIR;
+process.env.LUNA_STATS = "0";
 // Historical policies were measured with a fixed ten-slot pool.
 const workers = workerPool(10);
 const legacy = policy === "before" && workload === "edge";

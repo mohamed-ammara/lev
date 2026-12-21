@@ -129,6 +129,13 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(result["correct"], 1)
         self.assertTrue(result["sampling_complete"])
 
+        # Emulate EOF during shutdown while poll() still reports a live server.
+        server.stdout = io.BytesIO(b"".join(output.splitlines(keepends=True)[:2]))
+        interrupted = measure.measure(server, workload, 0.05)
+        self.assertIn("stopped", interrupted["error"])
+        self.assertFalse(interrupted["sampling_complete"])
+        self.assertIsNone(interrupted["retained_private_MiB"])
+
     def test_live_flag_and_timeouts_are_checked_before_planning(self):
         for args in [["--l"], ["--liv"], ["--live", "--discovery-timeout", "0"],
                      ["--live", "--call-timeout", "nan"], ["--live", "--call-timeout", "inf"]]:
@@ -169,6 +176,7 @@ class MeasurementTests(unittest.TestCase):
                     self.assertIsNone(report["input_tokens"])
                     self.assertFalse(report["meteringComplete"])
                     self.assertFalse(report["sampling_complete"])
+                    self.assertIsNone(report.get("retained_private_MiB"))
                     if stage == "discovery":
                         self.assertIsNone(report["seconds"])
                     else:

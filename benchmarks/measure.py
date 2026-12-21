@@ -241,7 +241,9 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None)
             error = "tools/call: invalid label list"
         else:
             correct = sum(label == target for label, target in zip(labels, expected, strict=True))
-    if server.poll() is None:
+    # A timeout can close stdout before poll() observes the killed process.
+    # Only a completed, validated call has a retained-memory measurement.
+    if error is None and server.poll() is None:
         time.sleep(2)
         retained = sample(root)
     else:
@@ -288,7 +290,7 @@ def main():
         tempfile.TemporaryDirectory(prefix="lev-measure-", ignore_cleanup_errors=True) as work,
         subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard",
+            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="",
                      TMPDIR=work, TEMP=work, TMP=work),
         ) as server,
     ):

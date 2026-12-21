@@ -316,6 +316,7 @@ During initialization or thread creation, a worker exit, broken pipe, or reporte
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
+| `LUNA_CACHE_DIR` | Optional absolute path to a private local cache directory. Leave unset to disable. See [result caching](#result-caching). |
 | `LUNA_METER` | Accepts only `1` (default) or `0` (off). Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
@@ -326,6 +327,14 @@ For predictable prompts, select a trusted, signed-in `CODEX_HOME` without those 
 Lev sends your text, questions and choices to OpenAI through Codex. Live calls consume account usage. Use only data you have permission to send. Keep credentials out of MCP configuration and Git. Workers use read-only temporary workspaces and request low reasoning effort.
 
 Lev uses the experimental Codex app-server interface. It reads the bundled model catalog once per active profile and uses a temporary catalog to disable code-only tooling when needed. It leaves the installed catalog unchanged. Before sending input, Lev checks the reported thread ID, OpenAI provider, model, approval policy and read-only sandbox. Lev accepts a matching turn's answer only after completion. It rejects duplicate answer keys and ignores commentary. Tool restrictions depend on Codex honoring the requested settings. Development used Codex CLI 0.178.0 and 0.179.0 on Windows. CLI changes may affect compatibility. Lev is an independent project.
+
+## Result caching
+
+`lev doctor`, `lev setup` and the server check that a configured cache path is absolute and local. Setup includes an explicit `LUNA_CACHE_DIR` in the generated MCP entry and leaves it out of `~/.lev/config.json`.
+
+Set `LUNA_CACHE_DIR` to a trusted, private absolute directory and restart Lev to reuse results across calls and restarts. Only exact matches on text, question, ordered choices, Lev version, model, effort, profile path and configured tier qualify. Hits skip inference and emit no token record. Misses share a batch with other misses, so model context and answers can differ from an uncached run. Identical misses within a worker batch are evaluated once.
+
+Lev stores a digest, choice index and timestamp in up to 65,536 slots under `lev-v1`. Collisions evict older entries. Entries expire after seven days and can remain on disk until replaced. Digests can reveal predictable inputs through guessing. Keep the directory private and separate by account. Clear it after changing login, profile instructions or model settings. Stop Lev and remove the dedicated `lev-v1` subdirectory to purge it. On Windows use a drive-qualified path. Unset the variable for fresh judgments. The live benchmark runners disable the local result cache.
 
 ## Development
 

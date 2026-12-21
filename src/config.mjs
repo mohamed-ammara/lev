@@ -184,7 +184,7 @@ export const desktopQuery = [
     "Select-Object -First 1 -ExpandProperty InstallLocation",
 ].join("; ");
 
-function localPath(path) {
+export function localPath(path) {
   if (!path || /[\r\n\0]/.test(path)) return false;
   return process.platform === "win32"
     ? /^[a-z]:[\\/]/i.test(path)
