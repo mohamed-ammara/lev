@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile, unlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, appendFile, open, writeFile, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
@@ -15,17 +15,47 @@ function folder(id) {
   if (!valid(id)) throw Error("Invalid job ID");
   return join(root,id);
 }
+// Virus scanners can briefly lock a metadata file on Windows.
+// Retry only local metadata I/O. Never replay the workflow or a model turn.
+export async function metadataIO(operation) {
+  for (let attempt=0; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      if (attempt>=6 || !["EPERM","EACCES","EBUSY"].includes(error.code)) throw error;
+      await delay(10 * 2**attempt);
+    }
+  }
+}
+// Replacing an open file fails on Windows when clients continuously poll.
+// Append small snapshots and read only the last complete record from the tail.
 async function save(id,name,data) {
-  const path = join(folder(id),name);
-  const tmp = path+"."+randomUUID();
+  const path=join(folder(id),name);
+  if (name==="workflow")
+    return writeFile(path,JSON.stringify(data),{flag:"wx",mode:0o600});
+  const record="\n"+JSON.stringify(data)+"\n";
+  await metadataIO(()=>appendFile(path,record,{mode:0o600}));
+}
+export async function latest(path) {
+  const handle=await open(path,"r");
   try {
-    await writeFile(tmp,JSON.stringify(data),{flag:"wx",mode:0o600});
-    await rename(tmp,path);
-  } finally { await unlink(tmp).catch(()=>{}); }
+    const {size}=await handle.stat();
+    const buffer=Buffer.alloc(Math.min(size,16384));
+    const {bytesRead}=await handle.read(buffer,0,buffer.length,size-buffer.length);
+    const lines=buffer.toString("utf8",0,bytesRead).split("\n");
+    lines.pop();
+    for (let i=lines.length-1;i>=0;i--) {
+      if (!lines[i]) continue;
+      try { return JSON.parse(lines[i]); } catch { /* torn write */ }
+    }
+    throw Error("No complete snapshot");
+  } finally { await handle.close(); }
 }
 async function read(id,name) {
-  try { return JSON.parse(await readFile(join(folder(id),name),"utf8")); }
-  catch { throw Error("Job record unavailable"); }
+  const path=join(folder(id),name);
+  try {
+    return name==="workflow" ? JSON.parse(await readFile(path,"utf8")) :
+      await metadataIO(()=>latest(path));
+  } catch { throw Error("Job record unavailable"); }
 }
 function alive(pid) {
   if (!Number.isInteger(pid) || pid<=0) return false;
@@ -107,6 +137,8 @@ export async function work(id,generation,ctx) {
     clearInterval(pulse);
     if (e!==cancelled) info.reason = e.message?.startsWith("Workflow token threshold")
       ? "Workflow budget reached" : "Check workflow, profile, input and output paths";
+    if (["EBUSY","EPERM","EACCES","EEXIST","ENOENT","ENOSPC"].includes(e.code))
+      info.fileError=e.code;
     await report(e===cancelled ? "cancelled" : "failed");
   }
 }
