@@ -4,6 +4,10 @@ import { cli } from "./command-helper.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 
 test("detached job reaches a terminal state and refuses invalid IDs",async t=>{
   const {run,env,write,read}=cli(t);
@@ -29,4 +33,27 @@ test("detached job reaches a terminal state and refuses invalid IDs",async t=>{
   assert.equal(run("jobs","pause",id).status,1);
   assert.equal(run("jobs","status","../bad").status,1);
   assert.equal(JSON.parse(run("jobs","list").stdout)[0].id,id);
+});
+
+test("a paused job observes cancellation before submitting any model work",async t=>{
+  const {run,env,write,path}=cli(t);
+  const id=randomUUID();
+  const dir=".lev/jobs/"+id;
+  mkdirSync(path(dir),{recursive:true});
+  write(dir+"/state",JSON.stringify({id,state:"queued",generation:"test",updated:Date.now()}));
+  write(dir+"/control",JSON.stringify("pause"));
+  const child=spawn(process.execPath,["src/job-runner.mjs",id,"test"],
+    {env,windowsHide:true,stdio:"ignore"});
+  const done=once(child,"exit");
+  t.after(()=>child.kill());
+  let state;
+  for (let i=0;i<30;i++) {
+    await delay(100);
+    state=JSON.parse(run("jobs","status",id).stdout).state;
+    if(state==="paused") break;
+  }
+  assert.equal(state,"paused");
+  assert.equal(run("jobs","cancel",id).status,0);
+  await done;
+  assert.equal(JSON.parse(run("jobs","status",id).stdout).state,"cancelled");
 });
