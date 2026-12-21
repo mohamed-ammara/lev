@@ -23,7 +23,15 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.5.1
+## What's new in v1.6.0
+
+- Set `LUNA_CACHE_DIR` to a private local directory to [reuse exact results](#result-caching) for up to seven days.
+- Set `LUNA_STATS=1` to [save usage summaries](#local-usage-history). Run `lev stats today` to see completed items, failures and token counts.
+- Add `"budget":{"max_workers":2,"max_duration_seconds":120}` to any tool's arguments to [limit one call](#per-call-budgets). You can also set a soft token threshold with `max_tokens`.
+
+All three features are optional. Restart Lev and refresh your client's tool list to see the new argument. Existing calls need no changes.
+
+## Batch validation and CLI fixes in v1.5.1
 
 `lev doctor` and `lev setup` now exit after reporting a temporary workspace cleanup failure, even when an assistant captures stderr. The three new batch tools identify invalid texts by index. Large deduplication calls can return a queue-full error sooner because Lev reserves space for every comparison.
 
@@ -301,7 +309,7 @@ Lev queues tool calls and processes one call at a time using the [configured wor
 
 With the default limit and 1,000 short items sharing one question and choice list, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
-The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. Repeated texts are still evaluated separately.
+The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. By default, Lev evaluates repeated texts separately. With [result caching](#result-caching) enabled, identical items in a worker batch share one result.
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking` or `groups`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 

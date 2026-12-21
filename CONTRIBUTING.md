@@ -15,6 +15,9 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd test` and `npm.cmd run check:releas
 - `src/version.mjs` loads the version from the package manifest.
 - `src/engine.mjs` starts and closes Codex workers.
 - `src/meter.mjs` handles diagnostics and isolates slow stderr pipes from MCP replies.
+- `src/result-cache.mjs` reuses exact results from an optional local cache.
+- `src/stats.mjs` records usage summaries and reads them for `lev stats`.
+- `src/budget.mjs` validates per-call limits and enforces them across worker batches.
 - `src/batch-format.mjs` builds output schemas and validates labels.
 - `src/work-queue.mjs` plans batches and preserves result order.
 - `test/` covers the protocol, schema, scheduler and worker failure handling.

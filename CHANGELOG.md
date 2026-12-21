@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 - 2026-12-21
+
+- Reuse exact results across calls and restarts with `LUNA_CACHE_DIR`. Entries expire after seven days. Keep the directory private and separate by account. (#3)
+- Set `LUNA_STATS=1` to save local usage summaries. Run `lev stats today` to see totals, or use `LUNA_PROJECT` to group calls. Totals include reported usage from rejected answers. Fully cached batches count as completed work with zero tokens. (#10)
+- Pass an optional `budget` to any MCP tool to cap workers, limit duration or set a soft token threshold. Token budgets serialize batches. The last turn can exceed the threshold because usage arrives after the turn. (#11)
+- Keep caching and usage history off by default. The benchmark runners disable both, and interrupted measurements report incomplete sampling.
+
 ## 1.5.1 - 2026-12-21
 
 - Let `lev doctor` and `lev setup` exit after a late cleanup warning when stderr is piped. Give a cold logging helper time to start before its one-second flush window.
