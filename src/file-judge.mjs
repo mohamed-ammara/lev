@@ -6,7 +6,7 @@ import { close, workerPool } from "./engine.mjs";
 import { model, publicError } from "./config.mjs";
 import { version } from "./version.mjs";
 import { validate } from "./tools.mjs";
-import { adaptiveBulk } from "./work-queue.mjs";
+import { planJobs, runJobs } from "./work-queue.mjs";
 import { csvLine, rows } from "./file-rows.mjs";
 import { logRecord } from "./meter.mjs";
 
@@ -34,6 +34,9 @@ function options([input, ...args]) {
 
 // Each completed chunk is reusable only for the same ordered model inputs.
 async function classify(items, config, workers, checkpoint) {
+  // Local input errors should reach the caller before checking persisted
+  // results. Only worker errors need Codex diagnostic filtering.
+  const jobs = planJobs(items, workers.length);
   const choices = items[0].choices;
   let file;
   if (checkpoint) {
@@ -54,7 +57,7 @@ async function classify(items, config, workers, checkpoint) {
   }
   let labels;
   try {
-    labels = await adaptiveBulk(items, workers, { config });
+    labels = await runJobs(jobs, workers, { config });
   } catch (e) {
     throw Error(publicError(e, config.home));
   }
@@ -107,8 +110,12 @@ export async function judgeFile(args, config, limit) {
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
-  if (checkpoint) await mkdir(checkpoint, { recursive: true, mode: 0o700 });
-  for (const dir of new Set([dirname(output), checkpoint].filter(Boolean))) await checkLinks(dir);
+  const outputDir = dirname(output);
+  await checkLinks(outputDir);
+  if (checkpoint && checkpoint !== outputDir) {
+    await mkdir(checkpoint, { recursive: true, mode: 0o700 });
+    await checkLinks(checkpoint);
+  }
   const workers = workerPool(limit);
   const temp = output + "." + randomUUID();
   const handle = await open(temp, "wx", 0o600);

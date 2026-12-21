@@ -340,11 +340,24 @@ function fileFixture(t, mode) {
 }
 
 test("file judge detects unsupported hard links before inference", t => {
-  const result = fileFixture(t, "no-hard-links")("csv", "text\nhello");
+  const parent = mkdtempSync(join(tmpdir(), "lev-checkpoint-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const dir = join(parent, "progress");
+  const result = fileFixture(t, "no-hard-links")("csv", "text\nhello", ["--checkpoint", dir]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /must support hard links/);
   assert.doesNotMatch(result.stderr, /input_tokens|private/);
   assert.equal(result.data, null);
+  assert.equal(existsSync(dir), false);
+});
+
+test("file judge explains encoded size limits before submitting a batch", t => {
+  const run = fileFixture(t);
+  const result = run("json", JSON.stringify([{ text: "private" }, { text: "\u0001".repeat(25000) }]));
+  assert.equal(result.status, 1);
+  assert.equal(result.data, null);
+  assert.match(result.stderr, /Item 1 exceeds the encoded text or choice budget/);
+  assert.doesNotMatch(result.stderr, /doctor|input_tokens|private/);
 });
 
 test("file judge preserves CSV quotes, newlines and UTF-8 and refuses overwrite", t => {
