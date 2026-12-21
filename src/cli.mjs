@@ -17,7 +17,7 @@ import {
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
 import { workerLimit } from "./work-queue.mjs";
-import { commands, dispatch as dispatchCommand } from "./commands.mjs";
+import { commands, hasCommand, dispatch as dispatchCommand } from "./commands.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
@@ -117,9 +117,8 @@ async function setup(limit) {
 }
 
 const [command, ...extra] = process.argv.slice(2);
-async function main() {
-  if (await dispatchCommand(command, process.argv.slice(3))) return;
-  if (command !== "judge" && extra.length) throw Error("Unexpected arguments. Run lev --help.");
+try {
+  if (command !== "judge" && !hasCommand(command) && extra.length) throw Error("Unexpected arguments. Run lev --help.");
   switch (command) {
     case undefined:
     case "serve":
@@ -154,10 +153,10 @@ async function main() {
       );
       break;
     default:
+      if (await dispatchCommand(command, extra)) break;
       throw Error("Unknown command. Run lev --help.");
   }
-}
-try { await main(); } catch (e) {
+} catch (e) {
   console.error("Lev: " + e.message);
   process.exitCode = 1;
 }

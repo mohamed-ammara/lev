@@ -6,6 +6,7 @@ import { close } from "./engine.mjs";
 const names = readdirSync(new URL(".", import.meta.url), { withFileTypes: true })
   .filter(f => f.isFile() && /^command-[a-z]+[.]mjs$/.test(f.name))
   .map(f => f.name.slice(8, -4)).sort();
+export const hasCommand = name => names.includes(name);
 export function commands() { return names.join(", "); }
 
 export async function dispatch(name, args) {
