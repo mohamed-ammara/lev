@@ -5,6 +5,7 @@ import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
 
+import { budgetSchema, validateBudget } from "./budget.mjs";
 import { once } from "node:events";
 let workers;
 try {
@@ -23,6 +24,15 @@ const outputStop = new AbortController();
 // Each producer awaits its write, so at most one frame per producer can wait.
 let writing = Promise.resolve();
 function send(obj) {
+  if (obj.result?.tools) {
+    obj.result.tools = obj.result.tools.map(entry => ({
+      ...entry,
+      inputSchema: {
+        ...entry.inputSchema,
+        properties: { ...entry.inputSchema.properties, budget: budgetSchema },
+      },
+    }));
+  }
   writing = writing
     .then(async () => {
       if (stopping) return;
@@ -69,7 +79,7 @@ function enqueue(id, params, bytes) {
     );
   }
   try {
-    config = settings();
+    config = { ...settings(), budget: params.budget };
   } catch {
     return failure(
       id,
@@ -214,7 +224,12 @@ function dispatch(frame) {
         !object(params.arguments)
       )
         return error(id, -32602, "Expected a known tool and arguments object");
-      return enqueue(id, params, frame.length);
+      try {
+        const { budget, ...args } = params.arguments;
+        return enqueue(id, { ...params, arguments: args, budget: validateBudget(budget) }, frame.length);
+      } catch (e) {
+        return failure(id, e.message);
+      }
     default:
       return error(id, -32601, "Unknown method");
   }

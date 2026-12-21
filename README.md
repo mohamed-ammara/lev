@@ -265,6 +265,12 @@ Supply 1–10,000 independent items. Each item uses the same fields as `judge` a
 
 An example response is `["no", "yes"]`, returned as JSON in the MCP text content. Lev checks that every answer belongs to its item's choices. A valid label can still be factually wrong. Lev does not produce calibrated probabilities.
 
+## Per-call budgets
+
+An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
+
+Token budgets are **soft thresholds**. Codex reports usage after a turn. Lev serializes batches under a token budget and checks input plus output tokens before starting another batch. Cached input is already included. A single turn can exceed the threshold. Missing usage stops further batches. If all items finished in the final turn, Lev returns the completed result. Otherwise it reports a tool error without partial labels. Stderr metering can be disabled independently.
+
 ## How batching works
 
 Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.

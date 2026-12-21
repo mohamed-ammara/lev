@@ -14,6 +14,8 @@ export function workerLimit(value = "standard") {
   );
 }
 
+import { limitWorkers } from "./budget.mjs";
+
 const MAX_BATCH = 500;
 
 export function planBatch(size, limit = profiles.standard) {
@@ -168,6 +170,7 @@ export async function runJobs(
   { rounds = false, record, config, signal, progress, onFailure } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
+  if (config?.budget) workers = limitWorkers(workers, config.budget, signal);
   let completed = 0;
   // Limit recovery to one extra worker launch across all batches in this call.
   let retryAvailable = true;
