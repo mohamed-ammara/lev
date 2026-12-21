@@ -42,6 +42,13 @@ async function save(dir, key, index) {
   }
 }
 
+export function cacheKey({ question, text, choices }, config) {
+  return createHash("sha256").update(JSON.stringify([
+    version, model, "low", config.home || join(homedir(), ".codex"),
+    config.tier, question, text, choices,
+  ])).digest("hex");
+}
+
 export function validateCacheDir(root) {
   if (root && !localPath(root)) throw Error("LUNA_CACHE_DIR must be an absolute local path");
 }
@@ -62,11 +69,7 @@ export function cachedWorker(worker, root) {
         signal?.throwIfAborted();
         return worker.run(items, meter, config, signal, attempt);
       }
-      const keys = items.map(({ question, text, choices }) =>
-        createHash("sha256").update(JSON.stringify([
-          version, model, "low", config.home || join(homedir(), ".codex"),
-          config.tier, question, text, choices,
-        ])).digest("hex"));
+      const keys = items.map(item => cacheKey(item, config));
       const labels = new Map();
       const misses = new Map();
       for (const [i, key] of keys.entries()) {

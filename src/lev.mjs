@@ -1,3 +1,4 @@
+import { budgetSchema, validateBudget } from "./budget.mjs";
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
@@ -25,6 +26,13 @@ const batch = {
   ...batchTool,
   description: batchTool.description + " Worker limit: " + workers.length + ".",
 };
+const tools = [tool, batch, ...operationTools].map(entry => ({
+  ...entry,
+  inputSchema: {
+    ...entry.inputSchema,
+    properties: { ...entry.inputSchema.properties, budget: budgetSchema },
+  },
+}));
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const outputStop = new AbortController();
 // Each producer awaits its write, so at most one frame per producer can wait.
@@ -85,7 +93,7 @@ function enqueue(id, params, bytes) {
     );
   }
   try {
-    config = settings();
+    config = { ...settings(), budget: params.budget };
   } catch {
     return failure(
       id,
@@ -242,13 +250,18 @@ function dispatch(frame) {
       if (phase !== "ready")
         return error(id, -32002, "Complete MCP initialization first");
       if (method === "tools/list")
-        return send({ id, result: { tools: [tool, batch, ...operationTools] } });
+        return send({ id, result: { tools } });
       if (
         (![tool.name, batch.name].includes(params?.name) && !operations.has(params?.name)) ||
         !object(params.arguments)
       )
         return error(id, -32602, "Expected a known tool and arguments object");
-      return enqueue(id, params, frame.length);
+      try {
+        const { budget, ...args } = params.arguments;
+        return enqueue(id, { ...params, arguments: args, budget: validateBudget(budget) }, frame.length);
+      } catch (e) {
+        return failure(id, e.message);
+      }
     default:
       return error(id, -32601, "Unknown method");
   }

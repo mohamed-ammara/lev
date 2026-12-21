@@ -289,6 +289,12 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 [Group 2–100 short texts](docs/dedupe.md) by meaning. Each entry in `groups` lists the original zero-based indices, including groups of one. Lev compares every pair, so 100 texts require **4,950 judgments**. Progress counts pairs. Review the groups before removing anything.
 
+## Per-call budgets
+
+An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
+
+Token budgets are **soft thresholds**. Codex reports usage after a turn. Lev serializes batches under a token budget and checks input plus output tokens before starting another batch. Cached input is already included. A single turn can exceed the threshold. Missing usage stops further batches. If all items finished in the final turn, Lev returns the completed result. Otherwise it reports a tool error without partial labels. Stderr metering can be disabled independently.
+
 ## How batching works
 
 Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.
@@ -333,6 +339,8 @@ Lev uses the experimental Codex app-server interface. It reads the bundled model
 `lev doctor`, `lev setup` and the server check the cache path and usage history settings before starting work. Setup includes explicit cache and history settings in the generated MCP entry. It includes the project name when history is enabled. These settings stay out of `~/.lev/config.json`.
 
 ## Result caching
+
+Fully cached batches count as completed work with zero tokens in usage history and per-call budgets. For partial hits, Lev counts only the turn for the remaining items. If Codex omits usage for that turn, a token budget prevents the next batch from starting.
 
 Set `LUNA_CACHE_DIR` to a trusted, private absolute directory and restart Lev to reuse results across calls and restarts. Only exact matches on text, question, ordered choices, Lev version, model, effort, profile path and configured tier qualify. Hits skip inference and emit no token record. Misses share a batch with other misses, so model context and answers can differ from an uncached run. Identical misses within a worker batch are evaluated once.
 

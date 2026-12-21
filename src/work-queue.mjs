@@ -1,4 +1,5 @@
 import { track } from "./stats.mjs";
+import { limitWorkers } from "./budget.mjs";
 
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
@@ -174,6 +175,7 @@ async function executeJobs(
   { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
+  if (config?.budget) workers = limitWorkers(workers, config.budget);
   let completed = 0;
   // Limit recovery to one extra worker launch across all batches in this call.
   let retryAvailable = true;

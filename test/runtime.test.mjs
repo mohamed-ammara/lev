@@ -14,6 +14,7 @@ import { adaptiveBulk, splitJobs } from "../src/work-queue.mjs";
 import { validate, validateItems } from "../src/tools.mjs";
 import { batchTimeout } from "../src/engine.mjs";
 import { saveSettings } from "../src/config.mjs";
+import { cacheKey } from "../src/result-cache.mjs";
 
 const args = ["--import", "./test/mock-codex.mjs", "src/lev.mjs"];
 const packet = (id, method, params) => ({ jsonrpc: "2.0", id, method, params });
@@ -60,6 +61,26 @@ function fixture(t, mode = "ok") {
     };
   }
   return { env, run, root };
+}
+
+for (const mode of process.platform === "win32" ? ["delay", "desktop-delay"] : ["delay"]) {
+  test("all workers report the shared duration limit during " + mode, t => {
+    const { env, run } = fixture(t, mode);
+    env.LUNA_MAX_WORKERS = "4";
+    const request = packet(1, "tools/call", {
+      name: "batch_judge",
+      arguments: {
+        budget: { max_duration_seconds: 1 },
+        items: Array.from({ length: 100 }, (_, i) => ({ question: "Relevant?", text: String(i) })),
+      },
+    });
+    const { out, stderr } = run([request, call(2, "ok")]);
+    assert.equal(out[0].result.content[0].text, "Duration budget reached");
+    assert.equal(out[1].result.structuredContent.label, "yes");
+    const failures = stderr.trim().split("\n").map(JSON.parse).filter(r => r.batch_failure);
+    assert.deepEqual(failures.map(r => r.batch_failure), Array(4).fill("Duration budget reached"));
+    assert.ok(failures.every(r => r.retry === false));
+  });
 }
 
 test("batch_score returns integers and rejects invalid scales and texts", (t) => {
@@ -1002,13 +1023,14 @@ test("slow stdout bounds buffering and resumes without losing replies", (t) => {
   const { env } = fixture(t);
   const probe = String.raw`
  import {Writable} from "node:stream";
- let count=0,peak=0;
+ let count=0,peak=0,largest=0;
  const sink=new Writable({highWaterMark:1024,write(chunk,enc,done){
+ largest=Math.max(largest,chunk.length);
  count++;setTimeout(()=>{peak=Math.max(peak,sink.writableLength);done()},2);
  }});
  Object.defineProperty(process,"stdout",{value:sink});
  await import("./src/lev.mjs");
- sink.end(()=>console.error(JSON.stringify({count,peak})));
+ sink.end(()=>console.error(JSON.stringify({count,peak,largest})));
  `;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
     env,
@@ -1022,7 +1044,9 @@ test("slow stdout bounds buffering and resumes without losing replies", (t) => {
   assert.equal(r.status, 0, r.stderr);
   const report = JSON.parse(r.stderr);
   assert.equal(report.count, 101);
-  assert.ok(report.peak < 8192);
+  // A tools/list response can itself exceed 8 KiB as schemas grow. At most
+  // one write may cross the sink's 1024-byte high water mark before drain.
+  assert.ok(report.peak < 1024 + report.largest);
 });
 
 test("missing CLI and real authentication failures are distinguished from request IDs", (t) => {
@@ -1213,6 +1237,47 @@ test("benchmark gives one worker time for all twenty waves", (t) => {
     ],
     [1, 1, 20, 10000, true],
   );
+});
+
+test("cached, mixed and unmetered batches share budget and history accounting", t => {
+  const { root, env, run } = fixture(t);
+  Object.assign(env, { LUNA_CACHE_DIR: join(root, "cache"), LUNA_STATS: "1",
+    CODEX_HOME: root, LUNA_MAX_WORKERS: "2" });
+  // The random temporary home participates in the key. Avoid slot collisions.
+  const slots = new Map();
+  for (let i = 0; i < 100 && slots.size < 28; i++) {
+    const item = { question: "Relevant?", text: "row " + i, choices: ["yes", "no"] };
+    const key = cacheKey(item, { home: root, tier: "standard" });
+    slots.set(key.slice(0, 4), item);
+  }
+  assert.equal(slots.size, 28);
+  const rows = [...slots.values()];
+  const batch = items => packet(1, "tools/call", {
+    name: "batch_judge", arguments: { items, budget: { max_tokens: 100000 } },
+  });
+  const history = () => JSON.parse(readFileSync(join(root, ".lev", "usage.jsonl"), "utf8")
+    .trim().split("\n").at(-1));
+  const items = rows.slice(0, 26);
+  const warm = run([batch(items)]);
+  assert.equal(warm.stderr.match(/"input_tokens":/g)?.length, 2);
+  const hit = run([batch(items)]);
+  assert.deepEqual(hit.out[0].result.structuredContent.labels, Array(26).fill("yes"));
+  assert.equal(hit.stderr, "");
+  const saved = history();
+  assert.deepEqual([saved.completed_items, saved.batches, saved.unmetered_batches,
+    saved.failed_calls, saved.input_tokens, saved.output_tokens], [26, 2, 0, 0, 0, 0]);
+  items[0] = rows[26];
+  const mixed = run([batch(items)]);
+  assert.equal(mixed.stderr.match(/"input_tokens":/g)?.length, 1);
+  const partial = history();
+  assert.deepEqual([partial.completed_items, partial.unmetered_batches,
+    partial.input_tokens, partial.output_tokens], [26, 0, 19, 3]);
+  env.FAKE_CODEX = "no-meter";
+  items[0] = rows[27];
+  const missing = run([batch(items)]);
+  assert.match(missing.out[0].result.content[0].text, /without token usage/);
+  assert.equal(history().unmetered_batches, 1);
+  assert.equal(history().failed_calls, 1);
 });
 
 test("history write failures warn once without dropping replies when metering is off", t => {
