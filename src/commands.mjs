@@ -14,8 +14,10 @@ export function commands() { return names.join(", "); }
 export async function dispatch(name, args) {
   if (!names.includes(name)) return false;
   const command = await import("./command-" + name + ".mjs");
-  if (args[0] === "--help") console.log("lev " + command.help);
-  else {
+  if (args[0] === "--help") {
+    if (args.length !== 1) throw Error("Unexpected arguments. Run lev --help.");
+    console.log("lev " + command.help);
+  } else {
     const context = {
       get config() {
         meteringEnabled();
