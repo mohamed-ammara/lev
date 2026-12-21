@@ -23,7 +23,11 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.4.1
+## What's new in v1.4.2
+
+Lev now writes token usage and sanitized batch failures to stderr by default. MCP responses stay the same. To keep a history, capture stderr in your client. To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev.
+
+## Worker recovery in v1.4.1
 
 Lev can replace one worker per call if it fails during startup, before sending the classification text. It never resubmits a turn. When Codex supplies the details, Lev distinguishes rate limits, usage limits, service overload and connection problems. The [measurement script](benchmarks/README.md#diagnosing-failed-trials) now records failed trials and identifies affected batches.
 

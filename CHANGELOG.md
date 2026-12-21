@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.2 - 2026-12-21
 
 - Enable token usage and batch failure reporting on stderr by default. Set `LUNA_METER=0` to disable both.
 
