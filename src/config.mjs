@@ -17,7 +17,12 @@ import { randomUUID } from "node:crypto";
 
 export const settingsPath = join(homedir(), ".lev", "config.json");
 export const model = "gpt-6-luna";
-export const meteringEnabled = (process.env.LUNA_METER ?? "1") === "1";
+export function meteringEnabled() {
+  const value = process.env.LUNA_METER ?? "1";
+  if (value !== "0" && value !== "1")
+    throw Error("Set LUNA_METER to 0 or 1.");
+  return value === "1";
+}
 export const globalInstructions =
   "Codex profile may supply global instructions. Select a CODEX_HOME without AGENTS.md or AGENTS.override.md for Lev.";
 
@@ -179,7 +184,7 @@ export const desktopQuery = [
     "Select-Object -First 1 -ExpandProperty InstallLocation",
 ].join("; ");
 
-function localPath(path) {
+export function localPath(path) {
   if (!path || /[\r\n\0]/.test(path)) return false;
   return process.platform === "win32"
     ? /^[a-z]:[\\/]/i.test(path)
@@ -257,17 +262,46 @@ function pnpmCodex(dir) {
   }
 }
 
+// Own the native process directly when an npm/pnpm launcher would otherwise
+// exit before its worker. Never target a departed launcher's PID for cleanup.
+function windowsPackageCommand(js) {
+  const arch = process.arch;
+  if (arch === "x64" || arch === "arm64") {
+    const target = (arch === "x64" ? "x86_64" : "aarch64") + "-pc-windows-msvc";
+    const platform = "codex-win32-" + arch;
+    // Resolve pnpm's package link before looking for its sibling dependency.
+    let root;
+    try {
+      root = join(realpathSync.native(js), "../..");
+    } catch {
+      return [process.execPath, [js]];
+    }
+    for (const pkg of [
+      join(root, "node_modules", "@openai", platform),
+      join(root, "..", platform),
+      root,
+    ]) {
+      for (const bin of ["bin", "codex"]) {
+        const exe = join(pkg, "vendor", target, bin, "codex.exe");
+        if (isFile(exe)) return [exe, []];
+      }
+    }
+  }
+  // Keep launcher compatibility for other package layouts.
+  return [process.execPath, [js]];
+}
+
 export async function windowsCodex(path, locate = desktopLocation) {
   for (const part of path.split(delimiter)) {
     const dir = part.trim().replace(/^"(.*)"$/, "$1");
     if (!localPath(dir)) continue;
     const exe = join(dir, "codex.exe");
     if (isFile(exe)) return [exe, []];
-    // Windows npm installs use a .cmd shim. Launch the JS entry directly.
+    // Resolve npm and pnpm installations without executing a .cmd shim.
     const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
-    if (isFile(js)) return [process.execPath, [js]];
+    if (isFile(js)) return windowsPackageCommand(js);
     const pnpm = pnpmCodex(dir);
-    if (pnpm) return [process.execPath, [pnpm]];
+    if (pnpm) return windowsPackageCommand(pnpm);
   }
   const location = await locate();
   if (localPath(location)) {
@@ -353,8 +387,13 @@ export const publicMessages = [
   cliLogin,
   desktopLogin,
   unknownFailure,
+  "Invalid LUNA_PROJECT",
+  "Set LUNA_STATS to 0 or 1.",
   "Invalid Lev settings. Check the profile and run lev setup.",
   "Codex usage limit reached. Check your plan and limits.",
+  "Token budget reached",
+  "Duration budget reached",
+  "Cannot continue without token usage",
   "Codex rate limit reached. Try again later.",
   "Codex service temporarily unavailable.",
   "Codex connection failed.",

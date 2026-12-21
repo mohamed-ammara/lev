@@ -7,6 +7,7 @@ import {
   checkProfile,
   diagnosticError,
   environment,
+  meteringEnabled,
   profileKey,
   profiles,
   requireCleanProfile,
@@ -16,10 +17,14 @@ import {
   validate,
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
+import { validateCacheDir } from "./result-cache.mjs";
 import { workerLimit } from "./work-queue.mjs";
+import { stats, statsProject } from "./stats.mjs";
+import { finishMeter, logRecord } from "./meter.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
+  meteringEnabled();
   checkProfile(config.home, true);
   const [command, args, source] = await codexCommand(undefined, config.home);
   try {
@@ -96,6 +101,14 @@ async function setup(limit) {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_CACHE_DIR !== undefined)
+      env.LUNA_CACHE_DIR = process.env.LUNA_CACHE_DIR;
+    if (process.env.LUNA_METER !== undefined)
+      env.LUNA_METER = process.env.LUNA_METER;
+    if (process.env.LUNA_STATS !== undefined)
+      env.LUNA_STATS = process.env.LUNA_STATS;
+    if (process.env.LUNA_STATS === "1" && process.env.LUNA_PROJECT !== undefined)
+      env.LUNA_PROJECT = process.env.LUNA_PROJECT;
     if (process.env.LUNA_REQUIRE_CLEAN_PROFILE !== undefined)
       env.LUNA_REQUIRE_CLEAN_PROFILE = process.env.LUNA_REQUIRE_CLEAN_PROFILE;
     if (process.env.LUNA_MAX_WORKERS !== undefined)
@@ -115,15 +128,21 @@ async function setup(limit) {
   }
 }
 
-const [command, ...extra] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
+const extra = command === "stats" ? [] : args;
 try {
   if (command !== "judge" && extra.length) throw Error("Unexpected arguments. Run lev --help.");
+  if (["doctor", "setup", "judge"].includes(command)) {
+    validateCacheDir(process.env.LUNA_CACHE_DIR);
+    statsProject();
+  }
   switch (command) {
     case undefined:
     case "serve":
       await import("./lev.mjs");
       break;
     case "judge": {
+      meteringEnabled();
       requireCleanProfile();
       const { judgeFile } = await import("./file-judge.mjs");
       await judgeFile(extra, settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
@@ -133,9 +152,14 @@ try {
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
+      meteringEnabled();
       requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
+    case "stats": {
+      console.log(JSON.stringify(await stats(args), null, 2));
+      break;
+    }
     case "--version":
     case "-v":
       console.log(version);
@@ -147,6 +171,7 @@ try {
           "lev judge INPUT --column NAME --question TEXT --output FILE [--choices yes,no] [--checkpoint DIR]\n" +
           "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
           "lev setup          Select a profile and service tier, then print MCP configuration\n" +
+          "lev stats [today|YYYY-MM-DD|all] [project]  Read saved usage totals\n" +
           "lev --version, -v  Print the Lev version",
       );
       break;
@@ -154,6 +179,9 @@ try {
       throw Error("Unknown command. Run lev --help.");
   }
 } catch (e) {
-  console.error("Lev: " + e.message);
+  if (command === "judge") logRecord("Lev: " + e.message);
+  else console.error("Lev: " + e.message);
   process.exitCode = 1;
+} finally {
+  if (command === "judge") finishMeter();
 }
