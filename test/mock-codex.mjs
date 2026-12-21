@@ -437,6 +437,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let injected = false;
   cp.spawn = (command, args, opts) => {
+    if (command === process.execPath && args[0] === fileURLToPath(new URL("../src/job-runner.mjs", import.meta.url)))
+      return spawn(command, args, opts);
     for (const setting of [
       "include_environment_context=false",
       "include_permissions_instructions=false",
