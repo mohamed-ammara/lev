@@ -15,7 +15,7 @@ const skip = new Set(["node_modules","dist","build","coverage","vendor","target"
 async function* files(path) {
   const name = basename(path);
   if (name.startsWith(".") || skip.has(name.toLowerCase()) ||
-      /secret|credential|private[_-]?key|password|token(?:[.]|$)|[.]min[.]/i.test(name)) return;
+      /secret|credential|private[_-]?key|password|tokens?(?:[.]|$)|[.]min[.]/i.test(name)) return;
   const st = await lstat(path);
   if (st.isSymbolicLink()) return;
   if (st.isDirectory()) {
@@ -59,7 +59,8 @@ export async function run([path,query,...args], ctx) {
   }
   if (![limit,top].every(n => Number.isInteger(n) && n >= 1 && n <= 500)) throw Error(help);
   const picks = await candidates(path,query,limit);
-  if (dry || !picks.length) return { candidates:picks };
+  if (dry) return { candidates: picks };
+  if (!picks.length) return { matches: [] };
   const choices = Array.from({length:11},(_,i)=>String(10-i));
   const tasks = picks.map(({file,excerpt}) => validate({
     question:"Rate relevance to the following search from 0 (irrelevant) to 10 (exact match): "+query,

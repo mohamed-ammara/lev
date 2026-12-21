@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "author": "Lev contributors",
-  "description": "Classify, score, rank and group duplicate texts with GPT-6 Luna through Codex over MCP stdio.",
+  "description": "Classify, filter, search, score, rank and deduplicate texts with GPT-6 Luna through Codex over MCP stdio.",
   "type": "module",
   "engines": {
     "node": ">=22"
