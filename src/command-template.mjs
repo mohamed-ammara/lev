@@ -1,0 +1,60 @@
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { settingsPath } from "./config.mjs";
+import { validate } from "./tools.mjs";
+import { judgeFile } from "./file-judge.mjs";
+
+export const help = "template create NAME FILE.json | list | show NAME[@VERSION] | run NAME[@VERSION] INPUT OUTPUT";
+const root = join(dirname(settingsPath), "templates");
+function parse(ref) {
+  const match = /^([a-z][a-z0-9_-]{0,47})(?:@([1-9][0-9]{0,5}))?$/.exec(ref || "");
+  if (!match) throw Error("Use a lowercase template name and optional @version");
+  return { name: match[1], version: Number(match[2] || 0) };
+}
+function decode(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { throw Error("Invalid template JSON"); }
+  if (typeof data?.column !== "string" || !data.column.trim() ||
+      Object.keys(data).some(k => !["question", "column", "choices"].includes(k)))
+    throw Error("Expected column, question and optional choices");
+  const { question, choices } = validate({ ...dataFor(data), text: "" });
+  if (choices.some(c => c.includes(",") || c.trim() !== c))
+    throw Error("Template choices cannot contain commas or outer spaces");
+  return { column: data.column, question, choices };
+}
+function dataFor({ question, choices }) { return { question, choices }; }
+async function list() {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return (await readdir(root)).filter(f => /^[a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,5}[.]json$/.test(f))
+    .map(f => f.slice(0, -5)).sort();
+}
+async function latest(name) {
+  return (await list()).reduce((v, ref) => {
+    const p = parse(ref);
+    return p.name === name ? Math.max(v, p.version) : v;
+  }, 0);
+}
+export async function template(ref) {
+  const { name, version } = parse(ref);
+  const v = version || await latest(name);
+  if (!v) throw Error("Unknown template");
+  return decode(await readFile(join(root, name + "@" + v + ".json"), "utf8"));
+}
+export async function run([action, ref, input, output, ...extra], ctx) {
+  if (extra.length) throw Error(help);
+  if (action === "list" && !ref) return list();
+  if (action === "show" && !input) return template(ref);
+  if (action === "create" && input && !output) {
+    const { name, version } = parse(ref);
+    if (version) throw Error("Versions are assigned automatically");
+    const data = decode(await readFile(input, "utf8"));
+    const id = name + "@" + (await latest(name) + 1);
+    parse(id);
+    await writeFile(join(root, id + ".json"), JSON.stringify(data), { flag: "wx", mode: 0o600 });
+    return { id };
+  }
+  if (action !== "run" || !output) throw Error(help);
+  const t = await template(ref);
+  return judgeFile([input, "--column", t.column, "--question", t.question, "--choices",
+    t.choices.join(","), "--output", output], ctx.config, ctx.limit);
+}
