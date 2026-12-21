@@ -1,5 +1,7 @@
 import { readdirSync } from "node:fs";
-import { settings, requireCleanProfile } from "./config.mjs";
+import { settings, requireCleanProfile, meteringEnabled } from "./config.mjs";
+import { statsProject } from "./stats.mjs";
+import { validateCacheDir } from "./result-cache.mjs";
 import { workerLimit } from "./work-queue.mjs";
 import { close } from "./engine.mjs";
 
@@ -15,7 +17,13 @@ export async function dispatch(name, args) {
   if (args[0] === "--help") console.log("lev " + command.help);
   else {
     const context = {
-      get config() { requireCleanProfile(); return settings(); },
+      get config() {
+        meteringEnabled();
+        requireCleanProfile();
+        statsProject();
+        validateCacheDir(process.env.LUNA_CACHE_DIR);
+        return settings();
+      },
       get limit() { return workerLimit(process.env.LUNA_MAX_WORKERS); },
     };
     try {

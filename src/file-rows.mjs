@@ -20,7 +20,8 @@ async function* csv(path) {
         cr = false;
         if (ch === "\n") continue;
       }
-      if (++size > maxRow) throw Error("CSV record too large");
+      size += ch.length;
+      if (size > maxRow) throw Error("CSV record too large");
       if (quoted) {
         if (ch === '"') {
           quoted = false;
@@ -52,8 +53,19 @@ async function* csv(path) {
 }
 
 export function csvLine(values) {
+  if (values.length === 1 && values[0] === "") return '""\r\n';
   return values.map(s => /[",\r\n]/.test(s)
     ? '"' + s.replaceAll('"', '""') + '"' : s).join(",") + "\r\n";
+}
+
+// JSON.stringify silently writes null for numeric overflow, even in fields
+// unrelated to the classification. Check every value before yielding the row.
+function parseJSON(source) {
+  return JSON.parse(source, (_, value) => {
+    if (typeof value === "number" && !Number.isFinite(value))
+      throw Error("Non-finite JSON number. Encode large values as strings.");
+    return value;
+  });
 }
 
 export async function* rows(path, format) {
@@ -72,13 +84,13 @@ export async function* rows(path, format) {
     buffer = lines.pop();
     for (const line of lines) {
       if (line.length > maxRow) throw Error("JSONL record too large");
-      if (line.trim()) yield JSON.parse(line);
+      if (line.trim()) yield parseJSON(line);
     }
     if (buffer.length > maxRow) throw Error("JSONL record too large");
   }
   if (format === ".json") {
-    const data = JSON.parse(buffer);
+    const data = parseJSON(buffer);
     if (!Array.isArray(data)) throw Error("Expected a JSON array");
     yield* data;
-  } else if (buffer.trim()) yield JSON.parse(buffer);
+  } else if (buffer.trim()) yield parseJSON(buffer);
 }

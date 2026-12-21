@@ -2,7 +2,7 @@
 
 # Lev
 
-Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server for classifying text with GPT-6 Luna through the Codex CLI. Give it a question and a list of allowed answers. Lev returns one label per item, in the order you supplied them.
+Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, score, rank and group duplicate texts.
 
 Use it to route support tickets, filter documents, or check whether a request includes a deadline. Lev runs over stdio, has no runtime npm dependencies, and uses your existing ChatGPT login in Codex.
 
@@ -23,9 +23,29 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.4.2
+## What's new in v1.6.0
 
-Lev now writes token usage and sanitized batch failures to stderr by default. MCP responses stay the same. To keep a history, capture stderr in your client. To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev.
+- Set `LUNA_CACHE_DIR` to a private local directory to [reuse exact results](#result-caching) for up to seven days.
+- Set `LUNA_STATS=1` to [save usage summaries](#local-usage-history). Run `lev stats today` to see completed items, failures and token counts.
+- Add `"budget":{"max_workers":2,"max_duration_seconds":120}` to any tool's arguments to [limit one call](#per-call-budgets). You can also set a soft token threshold with `max_tokens`.
+
+All three features are optional. Restart Lev and refresh your client's tool list to see the new argument. Existing calls need no changes.
+
+## Batch validation and CLI fixes in v1.5.1
+
+`lev doctor` and `lev setup` now exit after reporting a temporary workspace cleanup failure, even when an assistant captures stderr. The three new batch tools identify invalid texts by index. Large deduplication calls can return a queue-full error sooner because Lev reserves space for every comparison.
+
+## Batch tools in v1.5.0
+
+Three new [batch tools](#tools) let you score tickets by urgency, rank search results by relevance or group reports of the same issue. Restart Lev and refresh your client's tool list. Existing `judge` and `batch_judge` calls need no changes.
+
+## Usage reporting in v1.4.3
+
+Lev keeps answering MCP calls even when a client stops reading stderr. Token usage and sanitized batch failures remain enabled by default. If Codex reports usage for a turn that fails or returns an invalid answer, Lev marks that usage record with `"failed": true`. A separate `batch_failure` describes the failure.
+
+To keep a complete log, continuously read stderr or redirect it to a file. For pipes, Lev starts one extra Node process on the first report. If the reader falls behind, Lev bounds the queue and reports the number of discarded records in `meter_dropped` when writing resumes. At shutdown Lev allows up to five seconds for a helper still starting, then one second to finish writing. Unwritten records can be lost.
+
+To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev. Running `lev setup` with that setting now includes it in the generated client entry.
 
 ## Worker recovery in v1.4.1
 
@@ -53,9 +73,9 @@ lev judge movies.csv --column overview --question "Is the premise unusual?" --ch
 
 Use UTF-8 CSV with a header, JSONL objects or a JSON array of objects. Match the output extension to the input. The selected column must contain strings. Only that field goes to Codex with your question and choices. The output preserves row order and adds a `label` field. Choose an unused output name on a filesystem supporting hard links. Existing outputs and existing label columns are rejected. Choices default to yes and no. Custom labels are comma-separated.
 
-CSV and JSONL stream in chunks of up to 500 rows with a limit of 1,048,576 UTF-16 units per record. JSON arrays load in memory and are capped at 33,554,432 units. Encode large numeric IDs as strings to preserve precision. Progress and usage go to stderr. The final row count goes to stdout. A late parse error can occur after earlier rows used Codex.
+CSV and JSONL flush after 500 rows or 4 MiB of serialized row data, whichever comes first. Each record is limited to 1,048,576 UTF-16 units. JSON arrays load in memory and are capped at 33,554,432 units. Lev rejects non-finite JSON numbers, including in nested fields. Encode large numeric IDs as strings to preserve precision. Progress and usage go to stderr. The final row count goes to stdout. A late parse error can occur after earlier rows used Codex.
 
-Optional `--checkpoint DIR` saves completed chunks in a private directory as digest-named files of label indices. Rerun the command to resume. Lev reuses matching ordered texts, question, choices, version, model, tier and profile. Use a fresh directory after changing accounts or instructions. Delete checkpoint files when finished. An abrupt termination may leave an unpublished temporary file alongside the output. File processing is available only through the CLI.
+Optional `--checkpoint DIR` saves completed chunks in a private directory as digest-named files of label indices. Rerun the command to resume. Lev reuses matching ordered texts, question, choices, version, model, tier and profile. Use a fresh directory after changing accounts or instructions. Delete checkpoint files when finished. Lev checks both output and checkpoint directories for hard-link support before inference so it can publish complete files without replacing existing ones. Choose a different directory on filesystems such as exFAT. An abrupt termination may leave an unpublished temporary file alongside the output. File processing is available only through the CLI.
 
 ## Choosing a worker limit
 
@@ -209,7 +229,7 @@ Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model 
 
 ### Windows Desktop detection
 
-Lev searches Windows `PATH` in order for `codex.exe` (including executable shims), npm's Codex entry point or a recognized pnpm global installation. Lev reads the package path from recognized pnpm 10–12 global layouts without running `.cmd` scripts. If your pnpm or Volta setup uses a different layout and detection fails, install the standalone CLI or use Codex Desktop.
+Lev searches Windows `PATH` in order for `codex.exe` (including executable shims), npm's Codex entry point or a recognized pnpm global installation. Lev reads the package path from recognized pnpm 10–12 global layouts without running `.cmd` scripts. When Lev finds the package's native Windows binary, it launches that worker directly so it can stop the process on cancellation. Otherwise it uses the JavaScript launcher. If your pnpm or Volta setup uses a different layout and detection fails, install the standalone CLI or use Codex Desktop.
 
 If no supported CLI is on `PATH`, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
 
@@ -246,7 +266,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers `judge` and `batch_judge`. The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all five [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -264,8 +284,6 @@ Supply a nonempty `question`, a string `text`, and optionally 2–100 distinct s
 
 An example response is `billing`.
 
-Additional batch tools advertise their arguments and structured results through MCP `tools/list`. See the [operation guides](docs/) for examples. Each call shares Lev's queue, worker limit, cancellation and reply size limits.
-
 ### `batch_judge`
 
 Supply 1–10,000 independent items. Each item uses the same fields as `judge` and can have its own choices.
@@ -281,19 +299,37 @@ Supply 1–10,000 independent items. Each item uses the same fields as `judge` a
 
 An example response is `["no", "yes"]`, returned as JSON in the MCP text content. Lev checks that every answer belongs to its item's choices. A valid label can still be factually wrong. Lev does not produce calibrated probabilities.
 
+### `batch_score`
+
+[Score 1–10,000 texts](docs/score.md) against one rubric. Set `scale` to two inclusive endpoints, such as `[1, 5]`. The scale can contain 2–100 consecutive integers. Lev returns `scores` in input order.
+
+### `batch_rank`
+
+[Rank 1–10,000 texts](docs/rank.md) against one rubric. Each entry in `ranking` contains a zero-based `index` and a `score` from 1 to 100. Ties preserve input order. Setting `top_k` shortens the reply. Lev still scores every text.
+
+### `batch_dedupe`
+
+[Group 2–100 short texts](docs/dedupe.md) by meaning. Each entry in `groups` lists the original zero-based indices, including groups of one. Lev compares every pair, so 100 texts require **4,950 judgments**. Progress counts pairs. Review the groups before removing anything.
+
+## Per-call budgets
+
+An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
+
+Token budgets are **soft thresholds**. Codex reports usage after a turn. Lev serializes batches under a token budget and checks input plus output tokens before starting another batch. Cached input is already included. A single turn can exceed the threshold. Missing usage stops further batches. If all items finished in the final turn, Lev returns the completed result. Otherwise it reports a tool error without partial labels. Stderr metering can be disabled independently.
+
 ## How batching works
 
 Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.
 
 With the default limit and 1,000 short items sharing one question and choice list, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
-The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. Repeated texts are still evaluated separately.
+The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. By default, Lev evaluates repeated texts separately. With [result caching](#result-caching) enabled, identical items in a worker batch share one result.
 
-Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
+Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking` or `groups`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
 
-Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls totaling 16 MiB and rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
+Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls with a combined budget of 16 MiB for request frames and expanded deduplication pair text. It rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. Lev waits up to two seconds for a retiring worker to release its pipes. Detached descendants can outlive the launcher. An abrupt process kill bypasses cleanup.
 
@@ -308,7 +344,10 @@ During initialization or thread creation, a worker exit, broken pipe, or reporte
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
-| `LUNA_METER` | Defaults to `1`. Set to `0` to disable. Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. Capture stderr to retain these records. |
+| `LUNA_CACHE_DIR` | Optional absolute path to a private local cache directory. Leave unset to disable. See [result caching](#result-caching). |
+| `LUNA_STATS` | Set to `1` to save [local usage history](#local-usage-history). Defaults to `0` (off). |
+| `LUNA_PROJECT` | Optional project name for saved history. Defaults to `default`. |
+| `LUNA_METER` | Accepts only `1` (default) or `0` (off). Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
 Lev asks Codex to omit environment and permission messages and disables unused tool features. Codex can still include global instructions from the selected profile. These instructions can add tokens or influence labels. By default, `lev doctor` and `lev setup` warn when they detect either file.
@@ -318,6 +357,24 @@ For predictable prompts, select a trusted, signed-in `CODEX_HOME` without those 
 Lev sends your text, questions and choices to OpenAI through Codex. Live calls consume account usage. Use only data you have permission to send. Keep credentials out of MCP configuration and Git. Workers use read-only temporary workspaces and request low reasoning effort.
 
 Lev uses the experimental Codex app-server interface. It reads the bundled model catalog once per active profile and uses a temporary catalog to disable code-only tooling when needed. It leaves the installed catalog unchanged. Before sending input, Lev checks the reported thread ID, OpenAI provider, model, approval policy and read-only sandbox. Lev accepts a matching turn's answer only after completion. It rejects duplicate answer keys and ignores commentary. Tool restrictions depend on Codex honoring the requested settings. Development used Codex CLI 0.178.0 and 0.179.0 on Windows. CLI changes may affect compatibility. Lev is an independent project.
+
+`lev doctor`, `lev setup` and the server check the cache path and usage history settings before starting work. Setup includes explicit cache and history settings in the generated MCP entry. It includes the project name when history is enabled. These settings stay out of `~/.lev/config.json`.
+
+## Result caching
+
+Fully cached batches count as completed work with zero tokens in usage history and per-call budgets. For partial hits, Lev counts only the turn for the remaining items. If Codex omits usage for that turn, a token budget prevents the next batch from starting.
+
+Set `LUNA_CACHE_DIR` to a trusted, private absolute directory and restart Lev to reuse results across calls and restarts. Only exact matches on text, question, ordered choices, Lev version, model, effort, profile path and configured tier qualify. Hits skip inference and emit no token record. Misses share a batch with other misses, so model context and answers can differ from an uncached run. Identical misses within a worker batch are evaluated once.
+
+Lev stores a digest, choice index and timestamp in up to 65,536 slots under `lev-v1`. Collisions evict older entries. Entries expire after seven days and can remain on disk until replaced. Digests can reveal predictable inputs through guessing. Keep the directory private and separate by account. Clear it after changing login, profile instructions or model settings. Stop Lev and remove the dedicated `lev-v1` subdirectory to purge it. On Windows use a drive-qualified path. Unset the variable for fresh judgments. The live benchmark runners disable the local result cache.
+
+## Local usage history
+
+Set `LUNA_STATS=1` and restart Lev to save one summary per scheduler call to `~/.lev/usage.jsonl`. Optional `LUNA_PROJECT` groups calls under a name of 1 to 64 ASCII letters, digits, dots, hyphens or underscores. The default is `default`. Keep project names free of personal information.
+
+Run `lev stats today`, `lev stats 2026-12-21` or `lev stats all movies`. The JSON report includes project totals, completed items, failed calls and attempts, token counts, elapsed processing time and throughput. Dates use local call start time. Cached tokens are part of input. Totals include reported usage from failed turns, even when their answers were invalid. The benchmark runners disable history. Missing telemetry and failed calls can leave totals incomplete. Check `complete` before interpreting them. Abrupt exits may leave no record.
+
+History is independent of stderr metering. No text, prompts, answers, profile paths or errors are saved. The report skips malformed records and records that would make a total exceed the safe integer range. Each skipped record increments `invalid_records` and sets `complete` to false. The file grows until you remove it. Stop Lev before deleting it.
 
 ## Development
 

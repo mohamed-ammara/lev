@@ -1,4 +1,24 @@
 export const MAX_FRAME = 8 * 1024 * 1024;
+export const MAX_RESULT = 2 * 1024 * 1024 - 4096;
+
+export function operationResult(key, value) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(value) }],
+    structuredContent: { [key]: value },
+  };
+}
+
+// An operation can add metadata or change the number of results. Require a
+// worst-case array entry and count before dispatch, including both encodings.
+export function checkOperationOutput({ key, replyBound }) {
+  const { count, largest } = replyBound ?? {};
+  if (!Number.isSafeInteger(count) || count < 0 || largest === undefined)
+    throw Error("Missing operation reply bound");
+  const empty = Buffer.byteLength(JSON.stringify(operationResult(key, [])));
+  const single = Buffer.byteLength(JSON.stringify(operationResult(key, [largest])));
+  if (empty + count * (single - empty) + 2 * Math.max(0, count - 1) > MAX_RESULT)
+    throw Error("Potential reply exceeds 2 MiB. Split the request.");
+}
 // Discard an oversized frame until LF without building a giant JS string.
 export async function* frames(input) {
   let buf = Buffer.allocUnsafe(65536),
