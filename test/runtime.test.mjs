@@ -62,6 +62,50 @@ function fixture(t, mode = "ok") {
   return { env, run, root };
 }
 
+test("batch_score returns integers and rejects invalid scales and texts", (t) => {
+  const request = (id, scale, items = ["one", "two"]) =>
+    packet(id, "tools/call", { name: "batch_score", arguments: { question: "Quality?", scale, items } });
+  const { out } = fixture(t).run([
+    request(1, [-2, 2]), request(2, [5, 5]), request(3, [10, 1]),
+    request(4, [0, 100]), request(5, [0.5, 2]), request(6, [1, 3], [null]),
+    request(7, [1, 10], []),
+  ]);
+  out.sort((a, b) => a.id - b.id);
+  assert.equal(out.length, 7);
+  assert.deepEqual(out[0].result.structuredContent, { scores: [-2, -2] });
+  assert.equal(out[0].result.content[0].text, "[-2,-2]");
+  for (const r of out.slice(1)) assert.equal(r.result.isError, true);
+});
+
+test("expanded pair text counts against the queue and is released on cancellation", (t) => {
+  const { run } = fixture(t);
+  const pairCall = (id) => packet(id, "tools/call", {
+    name: "batch_dedupe", arguments: { items: Array(100).fill("x".repeat(790)) },
+  });
+  const cancel = (requestId) => packet(undefined, "notifications/cancelled", { requestId });
+  const { out } = run([
+    call(1, "hang"), pairCall(2), pairCall(3), pairCall(4),
+    cancel(2), pairCall(5), cancel(3), cancel(5), cancel(1), call(6, "ok"),
+  ]);
+  assert.deepEqual(out.map(r => r.id), [4, 6]);
+  assert.equal(out[0].error.code, -32000);
+  assert.equal(out[1].result.structuredContent.label, "yes");
+});
+
+test("all new batch tools identify the invalid input without sending a turn", (t) => {
+  const { run } = fixture(t);
+  const { out, stderr } = run(["batch_score", "batch_rank", "batch_dedupe"].map((name, i) =>
+    packet(i + 1, "tools/call", {
+      name, arguments: { question: "?", items: ["ok", null], ...(i ? {} : { scale: [1, 2] }) },
+    })));
+  assert.equal(out.length, 3);
+  for (const { result } of out) {
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Item 1: text must be a string");
+  }
+  assert.equal(stderr, "");
+});
+
 test("invalid requests and parameters return protocol errors without stack traces", (t) => {
   const { out } = fixture(t).run([
     null,
@@ -384,6 +428,25 @@ test("only the acknowledged turn's final answer counts, even across early or lat
   }
 });
 
+test("reported usage survives rejected answers exactly once without replay", (t) => {
+  for (const mode of ["ok", "early", "late", "no-meter", "partial", "excess"]) {
+    const { out, stderr } = fixture(t, mode).run([
+      call(1, "bad"), call(2, "invalid-label"), call(3, "ok"),
+    ]);
+    assert.deepEqual(out.map(r => !!r.result.isError), [true, true, false]);
+    const records = stderr.trim().split("\n").map(JSON.parse);
+    const failures = records.filter(r => r.batch_failure);
+    assert.deepEqual(failures.map(r => [r.phase, r.retry]), [["decode", false], ["decode", false]]);
+    const usage = records.filter(r => "input_tokens" in r);
+    if (["no-meter", "partial", "excess"].includes(mode)) assert.equal(usage.length, 0);
+    else {
+      assert.deepEqual(usage.map(r => r.failed), [true, true, undefined]);
+      assert.ok(usage.every(r => r.input_tokens === 19 && r.output_tokens === 3));
+    }
+    assert.doesNotMatch(stderr, /private/);
+  }
+});
+
 test("worker telemetry omits invalid values and impossible counts", (t) => {
   for (const mode of ["secret", "excess", "partial", "tier-secret"]) {
     const { env, run } = fixture(t, mode);
@@ -681,7 +744,13 @@ test("private upstream diagnostics and home paths never reach tool results", (t)
     const message = out[0].result.content[0].text;
     assert.ok(!(message + stderr).includes(root));
     assert.doesNotMatch(message + stderr, /PrivatePath|private@example/);
-    assert.equal(JSON.parse(stderr).batch_failure, message);
+    const events = stderr.trim().split("\n").map(JSON.parse);
+    assert.equal(events.at(-1).batch_failure, message);
+    if (mode === "turn-private") {
+      assert.equal(events.length, 2);
+      assert.equal(events[0].failed, true);
+      assert.equal(events[0].input_tokens, 19);
+    } else assert.equal(events.length, 1);
   }
 });
 
@@ -829,6 +898,15 @@ test("recycling waits for worker exit and handles cleanup errors", (t) => {
   assert.match(stderr, /temporary workspace/);
   assert.doesNotMatch(stderr, /private cleanup path/);
 });
+test("cold relay starts before the flush deadline and a missing relay leaves replies intact", (t) => {
+  for (const mode of ["slow-relay", "missing-relay"]) {
+    const { out, stderr } = fixture(t, mode).run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes");
+    if (mode === "slow-relay") assert.equal(JSON.parse(stderr).input_tokens, 19);
+    else assert.equal(stderr, "");
+  }
+});
+
 test("cancelled queued calls immediately release IDs, slots and bytes", (t) => {
   const cancel = (requestId) =>
     packet(undefined, "notifications/cancelled", { requestId });
@@ -880,6 +958,46 @@ test("malformed UTF-8 and unpaired surrogates are rejected before inference", (t
     assert.throws(() => validate({ question: "?", text: "ok", ...override }));
 });
 
+test("late cancellation during stdout drain leaves the worker warm", (t) => {
+  const { env } = fixture(t);
+  env.LUNA_MAX_WORKERS = "1";
+  const probe = `
+    import { PassThrough, Writable } from "node:stream";
+    import { workerPool } from "./src/engine.mjs";
+    const input = new PassThrough();
+    const worker = workerPool(1)[0];
+    let closes = 0;
+    worker.close = () => { closes++; };
+    worker.run = async () => '["yes"]';
+    const sink = new Writable({ highWaterMark: 1, write(chunk, enc, done) {
+      const { id } = JSON.parse(chunk);
+      if (id === 1) {
+        input.write(${JSON.stringify(lines([packet(undefined, "notifications/cancelled", { requestId: 1 })]))});
+        setImmediate(() => {
+          console.error("while draining", closes);
+          input.end(${JSON.stringify(lines([call(2, "ok")]))});
+          done();
+        });
+      } else {
+        if (id === 2) console.error("second reply", closes);
+        done();
+      }
+    }});
+    Object.defineProperty(process, "stdin", { value: input });
+    Object.defineProperty(process, "stdout", { value: sink });
+    input.write(${JSON.stringify(handshake + lines([call(1, "ok")]))});
+    await import("./src/lev.mjs");
+    console.error("shutdown", closes);
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+    env, cwd, encoding: "utf8", timeout: 8000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stderr.trim().split(/\r?\n/), [
+    "while draining 0", "second reply 0", "shutdown 1",
+  ]);
+});
+
 test("slow stdout bounds buffering and resumes without losing replies", (t) => {
   const { env } = fixture(t);
   const probe = String.raw`
@@ -929,7 +1047,8 @@ test("launcher passes stdin EOF to its nested worker on shutdown", (t) => {
 });
 
 test("historical balanced scheduler executes 20 mixed batches without regrouping", (t) => {
-  const { env } = fixture(t, "balanced-edge");
+  const { env, root } = fixture(t, "balanced-edge");
+  Object.assign(env, { LUNA_CACHE_DIR: join(root, "cache"), LUNA_STATS: "1" });
   const result = spawnSync(
     process.execPath,
     ["--import", "./test/mock-codex.mjs", "benchmarks/scheduler.mjs", "edge", "after", "--live"],
@@ -940,6 +1059,8 @@ test("historical balanced scheduler executes 20 mixed batches without regrouping
   const report = JSON.parse(result.stdout);
   assert.equal(report.batches, 20);
   assert.equal(report.meteredRequests, 20);
+  assert.equal(existsSync(env.LUNA_CACHE_DIR), false);
+  assert.equal(existsSync(join(root, ".lev", "usage.jsonl")), false);
 });
 
 test("scheduler suppresses all totals when a usage field is missing", (t) => {
@@ -1011,6 +1132,8 @@ test(
     const { env } = fixture(t);
     env.LUNA_MAX_WORKERS = "12";
     const child = spawn(process.execPath, args, { env, cwd });
+    let diagnostics = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { diagnostics += chunk; });
     t.after(() => child.kill());
     const reader = createInterface({ input: child.stdout })[
       Symbol.asyncIterator
@@ -1033,7 +1156,7 @@ test(
       const message = JSON.parse(line);
       if (message.id !== undefined) replies.push(message);
     }
-    assert.equal((await closed)[0], 0);
+    assert.equal((await closed)[0], 0, diagnostics);
     assert.deepEqual(
       replies.map((r) => r.id),
       [2],
@@ -1044,6 +1167,17 @@ test(
     );
   },
 );
+
+test("Windows retires a slow worker after EOF and reuses its slot", {
+  skip: process.platform !== "win32",
+}, (t) => {
+  const { env, run } = fixture(t, "slow-exit");
+  env.LUNA_MAX_WORKERS = "1";
+  const { out } = run([call(1, "bad"), call(2, "ok")]);
+  assert.match(out[0].result.content[0].text, /Invalid batch JSON/);
+  assert.equal(out[1].result.structuredContent.label, "yes");
+  assert.equal(readFileSync(env.TRACE, "utf8"), "taskkill");
+});
 
 test("benchmark gives one worker time for all twenty waves", (t) => {
   const { env, root } = fixture(t, "benchmark-timeout");
@@ -1079,4 +1213,51 @@ test("benchmark gives one worker time for all twenty waves", (t) => {
     ],
     [1, 1, 20, 10000, true],
   );
+});
+
+test("history write failures warn once without dropping replies when metering is off", t => {
+  const { env, root, run } = fixture(t);
+  Object.assign(env, { LUNA_STATS: "1", LUNA_METER: "0", LUNA_PROJECT: "private-name" });
+  mkdirSync(join(root, ".lev", "usage.jsonl"), { recursive: true });
+  const { out, stderr } = run([call(1, "ok"), call(2, "ok")]);
+  assert.deepEqual(out.map(r => r.result.structuredContent.label), ["yes", "yes"]);
+  assert.equal(stderr.trim(), "Lev: could not save usage statistics.");
+});
+
+test("cache write failures warn once without exposing the directory or dropping replies", (t) => {
+  const { env, root, run } = fixture(t);
+  env.LUNA_CACHE_DIR = join(root, "private-name");
+  writeFileSync(env.LUNA_CACHE_DIR, "");
+  const { out, stderr } = run([call(1, "ok"), call(2, "ok")]);
+  assert.deepEqual(out.map(r => r.result.structuredContent.label), ["yes", "yes"]);
+  assert.equal(stderr.match(/cache unavailable/g).length, 1);
+  assert.doesNotMatch(stderr, /private-name/);
+});
+
+test("persistent cache skips repeated turns and tolerates damaged records", (t) => {
+  const { env, root, run } = fixture(t);
+  env.LUNA_CACHE_DIR = join(root, "cache");
+  const dir = join(env.LUNA_CACHE_DIR, "lev-v1");
+  const request = call(1, "private sample");
+  assert.match(run([request]).stderr, /input_tokens/);
+  const hit = run([request]);
+  assert.equal(hit.out[0].result.structuredContent.label, "yes");
+  assert.equal(hit.stderr, "");
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /private sample|deadline|yes/);
+  for (const broken of ["{", "null"]) {
+    writeFileSync(file, broken);
+    const { stderr } = run([request]);
+    assert.match(stderr, /input_tokens/);
+    assert.doesNotMatch(stderr, /cache unavailable/);
+  }
+  const item = request.params.arguments;
+  const other = { ...item, choices: ["no", "yes"] };
+  const mixed = packet(2, "tools/call", { name: "batch_judge",
+    arguments: { items: [item, other, other, item] } });
+  const result = run([mixed]);
+  assert.deepEqual(result.out[0].result.structuredContent.labels, ["yes", "no", "no", "yes"]);
+  assert.equal(run([mixed]).stderr, "");
+  env.CODEX_HOME = root;
+  assert.match(run([request]).stderr, /input_tokens/);
 });

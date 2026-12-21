@@ -7,6 +7,7 @@ import {
   checkProfile,
   diagnosticError,
   environment,
+  meteringEnabled,
   profileKey,
   profiles,
   requireCleanProfile,
@@ -16,10 +17,13 @@ import {
   validate,
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
+import { validateCacheDir } from "./result-cache.mjs";
 import { workerLimit } from "./work-queue.mjs";
+import { stats, statsProject } from "./stats.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
+  meteringEnabled();
   checkProfile(config.home, true);
   const [command, args, source] = await codexCommand(undefined, config.home);
   try {
@@ -96,6 +100,14 @@ async function setup(limit) {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_CACHE_DIR !== undefined)
+      env.LUNA_CACHE_DIR = process.env.LUNA_CACHE_DIR;
+    if (process.env.LUNA_METER !== undefined)
+      env.LUNA_METER = process.env.LUNA_METER;
+    if (process.env.LUNA_STATS !== undefined)
+      env.LUNA_STATS = process.env.LUNA_STATS;
+    if (process.env.LUNA_STATS === "1" && process.env.LUNA_PROJECT !== undefined)
+      env.LUNA_PROJECT = process.env.LUNA_PROJECT;
     if (process.env.LUNA_REQUIRE_CLEAN_PROFILE !== undefined)
       env.LUNA_REQUIRE_CLEAN_PROFILE = process.env.LUNA_REQUIRE_CLEAN_PROFILE;
     if (process.env.LUNA_MAX_WORKERS !== undefined)
@@ -119,6 +131,10 @@ const [command, ...args] = process.argv.slice(2);
 const extra = command === "stats" ? [] : args;
 try {
   if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
+  if (command === "doctor" || command === "setup") {
+    validateCacheDir(process.env.LUNA_CACHE_DIR);
+    statsProject();
+  }
   switch (command) {
     case undefined:
     case "serve":
@@ -128,11 +144,11 @@ try {
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
+      meteringEnabled();
       requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "stats": {
-      const { stats } = await import("./stats.mjs");
       console.log(JSON.stringify(await stats(args), null, 2));
       break;
     }

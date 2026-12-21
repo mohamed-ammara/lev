@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, createReadStream } from "node:fs";
 import { dirname, join } from "node:path";
 import { settingsPath } from "./config.mjs";
 import { frames } from "./limits.mjs";
+import { logRecord } from "./meter.mjs";
 
 const dir = dirname(settingsPath);
 const path = join(dir, "usage.jsonl");
@@ -17,11 +18,20 @@ const counters = ["calls", "failed_calls", "failed_attempts", "completed_items",
   "batches", "unmetered_batches", "input_tokens", "cached_input_tokens",
   "output_tokens", "elapsed_ms"];
 const empty = () => Object.fromEntries(counters.map(key => [key, 0]));
+let warned = false;
 
-export async function track(options, run) {
-  if (process.env.LUNA_STATS !== "1") return run(options);
+export function statsProject() {
+  const enabled = process.env.LUNA_STATS ?? "0";
+  if (enabled === "0") return;
+  if (enabled !== "1") throw Error("Set LUNA_STATS to 0 or 1.");
   const project = process.env.LUNA_PROJECT || "default";
   if (!projectName.test(project)) throw Error("Invalid LUNA_PROJECT");
+  return project;
+}
+
+export async function track(options, run) {
+  const project = statsProject();
+  if (!project) return run(options);
   const row = { date: localDate(), project, ...empty(), calls: 1 };
   const start = performance.now();
   try {
@@ -31,15 +41,18 @@ export async function track(options, run) {
         row.failed_attempts++;
         options.onFailure?.(error, details);
       },
+      onUsage(usage) {
+        if (!usage) row.unmetered_batches++;
+        else {
+          row.input_tokens += usage.inputTokens;
+          row.cached_input_tokens += usage.cachedInputTokens;
+          row.output_tokens += usage.outputTokens;
+        }
+        options.onUsage?.(usage);
+      },
       record(result) {
         row.batches++;
         row.completed_items += result.size;
-        if (!result.usage) row.unmetered_batches++;
-        else {
-          row.input_tokens += result.usage.inputTokens;
-          row.cached_input_tokens += result.usage.cachedInputTokens;
-          row.output_tokens += result.usage.outputTokens;
-        }
         options.record?.(result);
       },
     });
@@ -52,7 +65,8 @@ export async function track(options, run) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       appendFileSync(path, JSON.stringify(row) + "\n", { mode: 0o600 });
     } catch {
-      console.error("Lev: could not save usage statistics.");
+      if (!warned) logRecord("Lev: could not save usage statistics.");
+      warned = true;
     }
   }
 }
@@ -79,6 +93,11 @@ export async function stats([period = "today", project, ...extra]) {
         continue;
       }
       if ((date !== "all" && row.date !== date) || (project && project !== row.project)) continue;
+      // Reject the entire record if any sum would lose integer precision.
+      if (counters.some(key => !Number.isSafeInteger(totals[key] + row[key]))) {
+        invalid++;
+        continue;
+      }
       if (!byProject.has(row.project)) byProject.set(row.project, empty());
       for (const key of counters) {
         totals[key] += row[key];

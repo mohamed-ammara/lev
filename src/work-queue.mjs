@@ -171,7 +171,7 @@ export async function runJobs(jobs, workers, options = {}) {
 async function executeJobs(
   jobs,
   workers,
-  { rounds = false, record, config, signal, progress, onFailure } = {},
+  { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
   let completed = 0;
@@ -186,6 +186,7 @@ async function executeJobs(
       for (let number = 1; ; number++) {
         signal?.throwIfAborted();
         const attempt = { phase: "startup", deadline };
+        usage = undefined;
         try {
           raw = await workers[slot].run(
             group,
@@ -213,6 +214,10 @@ async function executeJobs(
             retry,
           });
           if (!retry) throw error;
+        } finally {
+          // A turn may have incurred usage even when its answer was rejected.
+          if (usage || raw !== undefined || ["turn", "decode"].includes(attempt.phase))
+            onUsage?.(usage);
         }
       }
       signal?.throwIfAborted();

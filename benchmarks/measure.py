@@ -1,8 +1,10 @@
 """Measure a live MCP call after discovery. Requires Python 3.11+ and psutil."""
 import argparse
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -48,9 +50,13 @@ def metering(log, expected, public_messages=(), failed=False):
     keys = ("input_tokens", "cached_input_tokens", "output_tokens")
     totals = dict.fromkeys(keys, 0)
     count = 0
+    failed_count = 0
     valid = True
     failures = []
     for line in log:
+        if line.startswith(b'{"meter_dropped"'):
+            valid = False
+            continue
         if line.startswith(b'{"batch_failure"'):
             try:
                 event = json.loads(line)
@@ -73,15 +79,19 @@ def metering(log, expected, public_messages=(), failed=False):
         except (ValueError, RecursionError):
             valid = False
             continue
-        if (not all(type(record.get(k)) is int and 0 <= record[k] <= 2**53-1 for k in keys)
+        if (type(record.get("failed", False)) is not bool
+                or not all(type(record.get(k)) is int and 0 <= record[k] <= 2**53-1 for k in keys)
                 or record["cached_input_tokens"] > record["input_tokens"]):
             valid = False
             continue
         for key in keys:
             totals[key] += record[key]
         count += 1
-    complete = not failed and valid and count == expected and all(n <= 2**53-1 for n in totals.values())
+        failed_count += int(record.get("failed", False))
+    complete = (not failed and not failed_count and valid and count == expected
+                and all(n <= 2**53-1 for n in totals.values()))
     return dict(expected_batches=expected, metered_batches=count, meteringComplete=complete,
+                failed_metered_batches=failed_count,
                 batch_failures=failures,
                 **(totals if complete else dict.fromkeys(keys)))
 
@@ -120,7 +130,44 @@ def response(line, method, number, public_messages):
     return result
 
 
-def measure(server, workload, interval):
+def stop_tree(server):
+    # Workers may run in separate process groups. Capture descendants before
+    # stopping the owned server, while the parent relationship still exists.
+    if server.poll() is not None:
+        return
+    try:
+        children = psutil.Process(server.pid).children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        children = []
+    server.kill()
+    for child in reversed(children):
+        try:
+            child.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+
+@contextmanager
+def deadline(server, seconds, stage):
+    # Interrupt both a blocked write and a blocked readline on Windows and POSIX.
+    expired = threading.Event()
+
+    def interrupt():
+        expired.set()
+        stop_tree(server)
+
+    timer = threading.Timer(seconds, interrupt)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+        if expired.is_set():
+            raise TrialError(f"{stage}: timed out after {seconds:g} seconds") from None
+
+
+def measure(server, workload, interval, discovery_timeout=30, call_timeout=None):
     def send(method, params, number=None, frame=None):
         if frame is None:
             message = dict(jsonrpc="2.0", method=method, params=params)
@@ -135,10 +182,11 @@ def measure(server, workload, interval):
         except OSError:
             raise TrialError(f"{method}: Lev pipe failed") from None
 
-    send("initialize", dict(protocolVersion="2025-11-25", capabilities={},
-                            clientInfo=dict(name="measure", version="1")), 0)
-    send("notifications/initialized", {})
-    tools = send("tools/list", {}, 2).get("tools")
+    with deadline(server, discovery_timeout, "discovery"):
+        send("initialize", dict(protocolVersion="2025-11-25", capabilities={},
+                                clientInfo=dict(name="measure", version="1")), 0)
+        send("notifications/initialized", {})
+        tools = send("tools/list", {}, 2).get("tools")
     try:
         description = next(t["description"] for t in tools if t["name"] == "batch_judge")
         limit = int(description.split("Worker limit: ")[1].rstrip("."))
@@ -147,18 +195,27 @@ def measure(server, workload, interval):
     except (TypeError, ValueError, AttributeError, IndexError, KeyError, StopIteration):
         raise TrialError("tools/list: invalid batch_judge description") from None
     expected = workload["expected"]
+    if call_timeout is None:
+        waves = math.ceil(workload.get("batches", 1) / limit)
+        call_timeout = max(360, 310 * waves)
     try:
         root = psutil.Process(server.pid)
     except psutil.NoSuchProcess:
         raise TrialError("Lev stopped before measurement") from None
     time.sleep(2)
     idle = sample(root)
-    samples = []
+    samples = 0
+    peaks = (0, 0, 0)
+    complete = True
     stop = threading.Event()
 
     def monitor():
+        nonlocal samples, peaks, complete
         while True:
-            samples.append(sample(root))
+            reading = sample(root)
+            peaks = tuple(max(a, b) for a, b in zip(peaks, reading[:3]))
+            complete &= reading[3]
+            samples += 1
             if stop.wait(interval):
                 break
 
@@ -167,7 +224,8 @@ def measure(server, workload, interval):
         error = None
         start = time.perf_counter()
         try:
-            result = send("tools/call", None, 1, workload["frame"])
+            with deadline(server, call_timeout, "tools/call"):
+                result = send("tools/call", None, 1, workload["frame"])
         except TrialError as exc:
             error = str(exc)
         finally:
@@ -183,23 +241,37 @@ def measure(server, workload, interval):
             error = "tools/call: invalid label list"
         else:
             correct = sum(label == target for label, target in zip(labels, expected, strict=True))
-    time.sleep(2)
-    retained = sample(root)
+    if server.poll() is None:
+        time.sleep(2)
+        retained = sample(root)
+    else:
+        retained = (None, None, 0, False)
     return dict(items=len(expected), seconds=elapsed, correct=correct, error=error,
-                sampling_complete=idle[3] and retained[3] and all(s[3] for s in samples),
+                sampling_complete=idle[3] and retained[3] and complete,
                 limit=limit,
-                observed_codex_processes=max(s[2] for s in samples),
-                idle_private_MiB=idle[0], peak_private_MiB=max(s[0] for s in samples),
-                peak_summed_RSS_MiB=max(s[1] for s in samples),
-                retained_private_MiB=retained[0], samples=len(samples),
-                mean_sampling_interval_ms=elapsed * 1000 / len(samples))
+                observed_codex_processes=peaks[2],
+                idle_private_MiB=idle[0], peak_private_MiB=peaks[0],
+                peak_summed_RSS_MiB=peaks[1],
+                retained_private_MiB=retained[0], samples=samples,
+                mean_sampling_interval_ms=elapsed * 1000 / samples)
+
+
+def seconds(value):
+    duration = float(value)
+    if not 0 < duration <= threading.TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError("expected a positive duration in seconds")
+    return duration
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--live", required=True, action="store_true", help="consume Codex usage")
     parser.add_argument("--cpus", help="Linux taskset CPU list, e.g. 0,1")
+    parser.add_argument("--discovery-timeout", type=seconds, default=30,
+                        help="seconds for initialization and tool discovery (default 30)")
+    parser.add_argument("--call-timeout", type=seconds,
+                        help="seconds for the full tool call (default scales with worker waves)")
     args = parser.parse_args()
     raw = args.dataset.read_bytes()
     try:
@@ -209,13 +281,21 @@ def main():
     command = ["node", "src/lev.mjs"]
     if args.cpus:
         command = ["taskset", "-c", args.cpus, *command]
-    with tempfile.TemporaryFile() as log, subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-        env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard"),
-    ) as server:
+    # A forced stop bypasses Lev's normal workspace cleanup. Keep any leftover
+    # worker catalogs inside a directory owned by this trial.
+    with (
+        tempfile.TemporaryFile() as log,
+        tempfile.TemporaryDirectory(prefix="lev-measure-", ignore_cleanup_errors=True) as work,
+        subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="", LUNA_STATS="0",
+                     TMPDIR=work, TEMP=work, TMP=work),
+        ) as server,
+    ):
         shutdown_error = None
         try:
-            report = measure(server, workload, 0.25 if args.cpus else 0.05)
+            report = measure(server, workload, 0.25 if args.cpus else 0.05,
+                             args.discovery_timeout, args.call_timeout)
         except TrialError as exc:
             # Discovery failed before the measured tools/call interval began.
             report = dict(items=len(workload["expected"]), seconds=None, correct=None,
@@ -223,12 +303,12 @@ def main():
         finally:
             try:
                 server.stdin.close()
-            except BrokenPipeError:
+            except OSError:
                 pass
             try:
                 server.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                server.kill()
+                stop_tree(server)
                 server.wait()
                 shutdown_error = "Lev shutdown timed out."
         if (shutdown_error or server.returncode) and not report["error"]:
