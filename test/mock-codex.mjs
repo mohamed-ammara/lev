@@ -119,7 +119,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared && !params.baseInstructions.includes("Extract only stated facts"))
+        if (!shared && !/Extract only stated facts|supporting quote verbatim/.test(params.baseInstructions))
           assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
@@ -189,11 +189,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        let { questions, choices, items, sources } = JSON.parse(params.input[0].text);
+        let { questions, choices, items, sources, task } = JSON.parse(params.input[0].text);
         if (sources) {
-          assert.deepEqual(params.outputSchema.$defs.row.properties.salary.type, ["number", "null"]);
+          const fields = params.outputSchema.$defs.row.properties;
+          let row;
+          if (task) {
+            assert.deepEqual(fields.evidence.type, ["string", "null"]);
+            row = { label: task.choices[0], evidence: "Monday" };
+          } else {
+            assert.deepEqual(fields.salary.type, ["number", "null"]);
+            row = { company: "Acme", salary: null, remote: true };
+          }
           questions = Object.fromEntries(Object.keys(sources).map(k => [k, { choices: "row" }]));
-          choices = { row: [{ company: "Acme", salary: null, remote: true }] };
+          choices = { row: [row] };
         }
         assert.equal(!!items, shared);
         if (mode === "pool-trace")
