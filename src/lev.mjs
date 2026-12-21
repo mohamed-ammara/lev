@@ -1,6 +1,6 @@
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
-import { settings, publicError, requireCleanProfile } from "./config.mjs";
+import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
@@ -115,7 +115,7 @@ async function runQueue() {
         config,
         signal,
         onFailure(e, details) {
-          if (process.env.LUNA_METER !== "1") return;
+          if (!meteringEnabled) return;
           const reason = publicError(e, config.home);
           console.error(JSON.stringify({ batch_failure: reason, ...details }));
         },

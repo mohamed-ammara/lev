@@ -36,7 +36,6 @@ function fixture(t, mode = "ok") {
     CODEX_HOME: "",
     LUNA_SERVICE_TIER: "standard",
     FAKE_CODEX: mode,
-    LUNA_METER: "1",
     TRACE: join(root, "trace"),
   };
   function run(messages) {
@@ -217,7 +216,7 @@ test("warm workers recheck global instructions between batches of one call", (t)
   assert.match(out[1].result.content[0].text, /global instructions/);
 });
 
-test("one catalog lookup across workers, structured labels, progress and metering", (t) => {
+test("one catalog lookup across workers, structured labels, progress and default metering", (t) => {
   const { env, run } = fixture(t, "trace");
   const items = Array(26).fill({ question: "?", text: "sample" });
   const { out, stderr } = run([
@@ -274,6 +273,15 @@ test("a single worker startup fault recovers before submitting the prompt", (t) 
     if (mode === "fault-exit")
       assert.equal(readFileSync(env.TRACE, "utf8"), "thread\nthread\nturn\n");
   }
+});
+
+test("metering opt-out silences both recovered failures and usage", (t) => {
+  const { env, run } = fixture(t, "fault-exit");
+  env.LUNA_METER = "0";
+  const { out, stderr } = run([call(1, "ok")]);
+  assert.equal(out[0].result.structuredContent.label, "yes");
+  assert.equal(stderr, "");
+  assert.equal(readFileSync(env.TRACE, "utf8"), "thread\nthread\nturn\n");
 });
 
 test("one replacement per call, no replay after submission or on throttling", (t) => {
