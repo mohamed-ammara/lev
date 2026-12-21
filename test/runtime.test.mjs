@@ -884,13 +884,14 @@ test("slow stdout bounds buffering and resumes without losing replies", (t) => {
   const { env } = fixture(t);
   const probe = String.raw`
  import {Writable} from "node:stream";
- let count=0,peak=0;
+ let count=0,peak=0,largest=0;
  const sink=new Writable({highWaterMark:1024,write(chunk,enc,done){
+ largest=Math.max(largest,chunk.length);
  count++;setTimeout(()=>{peak=Math.max(peak,sink.writableLength);done()},2);
  }});
  Object.defineProperty(process,"stdout",{value:sink});
  await import("./src/lev.mjs");
- sink.end(()=>console.error(JSON.stringify({count,peak})));
+ sink.end(()=>console.error(JSON.stringify({count,peak,largest})));
  `;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
     env,
@@ -904,7 +905,9 @@ test("slow stdout bounds buffering and resumes without losing replies", (t) => {
   assert.equal(r.status, 0, r.stderr);
   const report = JSON.parse(r.stderr);
   assert.equal(report.count, 101);
-  assert.ok(report.peak < 8192);
+  // A tools/list response can itself exceed 8 KiB as schemas grow. At most
+  // one write may cross the sink's 1024-byte high water mark before drain.
+  assert.ok(report.peak < 1024 + report.largest);
 });
 
 test("missing CLI and real authentication failures are distinguished from request IDs", (t) => {

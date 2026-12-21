@@ -19,7 +19,7 @@ export function validateBudget(value) {
   return value;
 }
 
-export function limitWorkers(pool, budget, signal) {
+export function limitWorkers(pool, budget) {
   const { max_tokens, max_workers = pool.length, max_duration_seconds } = budget;
   const deadline = max_duration_seconds ? performance.now() + max_duration_seconds * 1000 : Infinity;
   let used = 0, incomplete = false;
@@ -28,11 +28,11 @@ export function limitWorkers(pool, budget, signal) {
   return pool.slice(0, max_tokens ? 1 : max_workers).map(worker => ({
     async run(items, meter, config, parent, attempt) {
       if (incomplete) throw Error("Cannot continue without token usage");
-      if (used >= max_tokens) throw Error("Token budget reached");
+      if (max_tokens !== undefined && used >= max_tokens) throw Error("Token budget reached");
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw Error("Duration budget reached");
       const controller = new AbortController();
-      const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      const combined = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
       const timer = Number.isFinite(remaining) ? setTimeout(() => {
         controller.abort();
         worker.close();

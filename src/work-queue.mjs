@@ -170,7 +170,7 @@ export async function runJobs(
   { rounds = false, record, config, signal, progress, onFailure } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
-  if (config?.budget) workers = limitWorkers(workers, config.budget, signal);
+  if (config?.budget) workers = limitWorkers(workers, config.budget);
   let completed = 0;
   // Limit recovery to one extra worker launch across all batches in this call.
   let retryAvailable = true;
