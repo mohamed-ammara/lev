@@ -23,5 +23,11 @@ export function fields(value, allowed) {
 export function checkTexts(items, max) {
   if (!Array.isArray(items) || !items.length || items.length > max)
     throw Error("Expected 1 to " + max + " texts");
-  for (const text of items) validate({ question: "?", text });
+  for (const [i, text] of items.entries()) {
+    try {
+      validate({ question: "?", text });
+    } catch (e) {
+      throw Error("Item " + i + ": " + e.message);
+    }
+  }
 }
