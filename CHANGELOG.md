@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0 - 2026-12-21
+
+- Classify CSV, JSONL and JSON files with `lev judge`. Add `--checkpoint DIR` to reuse completed chunks after an interruption. (#4)
+- Keep matching rows in their original order with `lev filter`, or get their zero-based indices with the `batch_filter` MCP tool. (#12)
+- Save a column, question and optional labels with `lev template create`. Pin a revision such as `movie@1` to reuse the same settings across files. (#14)
+- Preview local excerpts with `lev search --dry-run` before sending shortlisted text and relative paths to Codex. Use the `semantic_search` MCP tool to rank passages supplied by the caller. (#17)
+- Estimate batches, cache hits and token usage locally with `lev estimate`. Optional `--sample N` runs a sample through Codex and can consume quota. (#18)
+
 ## 1.6.0 - 2026-12-21
 
 - Reuse exact results across calls and restarts with `LUNA_CACHE_DIR`. Entries expire after seven days. Keep the directory private and separate by account. (#3)

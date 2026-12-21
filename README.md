@@ -23,7 +23,15 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.6.0
+## What's new in v1.7.0
+
+- [Classify a file](#classify-a-file-from-the-cli) with `lev judge` or [keep only matching rows](docs/filter.md) with `lev filter`. Both commands support checkpoints for long runs.
+- Save a [versioned template](docs/template.md) and [estimate usage](docs/estimate.md) before processing a file. Estimates run locally unless you add `--sample`.
+- [Search a project](docs/search.md) with `lev search`. Use `--dry-run` to review the excerpts and relative paths before sharing them with Codex.
+
+Restart Lev and refresh your client's tool list to see `batch_filter` and `semantic_search`. Both tools work on text you supply. Only the CLI reads input files.
+
+## Caching, usage history and budgets in v1.6.0
 
 - Set `LUNA_CACHE_DIR` to a private local directory to [reuse exact results](#result-caching) for up to seven days.
 - Set `LUNA_STATS=1` to [save usage summaries](#local-usage-history). Run `lev stats today` to see completed items, failures and token counts.

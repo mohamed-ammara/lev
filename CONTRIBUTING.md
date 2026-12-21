@@ -7,6 +7,8 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd test` and `npm.cmd run check:releas
 ## Project layout
 
 - `src/cli.mjs` handles setup, diagnostics and the `lev` command.
+- `src/commands.mjs` discovers and dispatches CLI commands in `src/command-*.mjs`.
+- `src/file-rows.mjs` parses input and groups rows into chunks. `src/file-judge.mjs` handles checkpoints and output for classification and filtering.
 - `src/config.mjs` discovers profiles, resolves preferences and locates Codex.
 - `src/lev.mjs` handles stdio messages, queued judgments and cancellation.
 - `src/tools.mjs` defines the tool schemas and shared input checks.
