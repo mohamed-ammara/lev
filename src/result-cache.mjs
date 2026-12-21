@@ -53,6 +53,26 @@ export function validateCacheDir(root) {
   if (root && !localPath(root)) throw Error("LUNA_CACHE_DIR must be an absolute local path");
 }
 
+// Both preflight and execution inspect the same worker group. Preflight
+// must neither create the cache directory nor populate any slots.
+export async function cachePlan(items, config, root, signal) {
+  validateCacheDir(root);
+  const dir = join(root, "lev-v1");
+  const keys = items.map(item => cacheKey(item, config));
+  const labels = new Map();
+  const misses = new Map();
+  for (const [i, key] of keys.entries()) {
+    signal?.throwIfAborted();
+    if (misses.has(key) || labels.has(key)) continue;
+    const hit = await lookup(dir, key, items[i].choices);
+    if (hit === undefined) misses.set(key, i);
+    else labels.set(key, hit);
+  }
+  signal?.throwIfAborted();
+  const pending = Array.from(misses.values(), i => items[i]);
+  return { keys, labels, misses, pending };
+}
+
 export function cachedWorker(worker, root) {
   if (!root) return worker;
   validateCacheDir(root);
@@ -69,20 +89,12 @@ export function cachedWorker(worker, root) {
         signal?.throwIfAborted();
         return worker.run(items, meter, config, signal, attempt);
       }
-      const keys = items.map(item => cacheKey(item, config));
-      const labels = new Map();
-      const misses = new Map();
-      for (const [i, key] of keys.entries()) {
-        signal?.throwIfAborted();
-        if (misses.has(key) || labels.has(key)) continue;
-        const hit = await lookup(dir, key, items[i].choices);
-        if (hit === undefined) misses.set(key, i);
-        else labels.set(key, hit);
-      }
-      signal?.throwIfAborted();
+      const { keys, labels, misses, pending } = await cachePlan(items, config, root, signal);
       if (misses.size) {
-        const pending = Array.from(misses.values(), i => items[i]);
-        const raw = await worker.run(pending, meter, config, signal, attempt);
+        // The scheduler completes every row, but calibration must count only
+        // distinct misses sent to the model. Never invent missing telemetry.
+        const report = info => meter?.({ ...info, liveItems: pending.length });
+        const raw = await worker.run(pending, report, config, signal, attempt);
         const fresh = JSON.parse(raw);
         if (!Array.isArray(fresh) || fresh.length !== pending.length ||
             pending.some((item, i) => !item.choices.includes(fresh[i])))

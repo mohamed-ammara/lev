@@ -27,6 +27,23 @@ test("only fully cached batches report known zero usage", async t => {
   ]);
 });
 
+test("partial hits and duplicate misses report the number of items sent", async t => {
+  const { HOME } = isolated(t);
+  const sizes = [];
+  const worker = cachedWorker({
+    async run(items, meter) {
+      meter({ inputTokens: 19, cachedInputTokens: 0, outputTokens: 3 });
+      return JSON.stringify(items.map(item => item.choices[0]));
+    },
+  }, join(HOME, "cache"));
+  const call = (...texts) => worker.run(texts.map(text => ({
+    question: "Relevant?", choices: ["yes", "no"], text,
+  })), info => sizes.push(info.liveItems), { home: HOME });
+  await call("one");
+  await call("one", "two", "three", "two");
+  assert.deepEqual(sizes, [1, 2]);
+});
+
 test("cache rejects ambiguous paths before starting workers", () => {
   const paths = ["relative", "x\0y"];
   if (process.platform === "win32") paths.push("C:cache", "/cache", "\\cache");

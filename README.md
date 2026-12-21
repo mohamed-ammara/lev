@@ -79,6 +79,8 @@ See [semantic file filtering](docs/filter.md) to retain only matching rows. Run 
 
 Save a column, question and choices as a [versioned template](docs/template.md). Use `lev template run movie@1 movies.csv labels.csv` to reuse a specific revision.
 
+Run `lev estimate movies.csv --template movie@1` for a [local estimate](docs/estimate.md) of batches, cache hits and tokens. Adding `--sample N` sends a sample to Codex and can consume quota.
+
 ## Choosing a worker limit
 
 Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
