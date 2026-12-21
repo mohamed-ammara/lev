@@ -214,7 +214,9 @@ export async function runJobs(
       if (
         !Array.isArray(labels) ||
         labels.length !== group.length ||
-        group.some((item, i) => !item.choices.includes(labels[i]))
+        group.some((item, i) => item.accepts
+          ? !item.accepts(labels[i])
+          : !item.choices.includes(labels[i]))
       )
         throw Error("Invalid batch answer");
       completed += group.length;
