@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative, basename, extname, resolve } from "node:path";
 import { workerPool } from "./engine.mjs";
-import { adaptiveBulk } from "./work-queue.mjs";
+import { planJobs, runJobs } from "./work-queue.mjs";
 import { validate } from "./tools.mjs";
 import { publicError } from "./config.mjs";
 
@@ -65,10 +65,14 @@ export async function run([path,query,...args], ctx) {
   const tasks = picks.map(({file,excerpt}) => validate({
     question:"Rate relevance to the following search from 0 (irrelevant) to 10 (exact match): "+query,
     text:JSON.stringify({file,excerpt}), choices }));
-  const config = ctx.config;
+  const { config, limit: workerCount } = ctx;
+  const jobs = planJobs(tasks, workerCount);
+  let scores;
   try {
-    const scores = await adaptiveBulk(tasks,workerPool(ctx.limit),{config});
-    return { matches:picks.map((p,i) => ({...p,score:Number(scores[i])}))
-      .filter(p=>p.score>0).sort((a,b)=>b.score-a.score).slice(0,top) };
-  } catch(e) { throw Error(publicError(e,config.home)); }
+    scores = await runJobs(jobs, workerPool(workerCount), { config });
+  } catch (e) {
+    throw Error(publicError(e, config.home));
+  }
+  return { matches:picks.map((p,i) => ({...p,score:Number(scores[i])}))
+    .filter(p=>p.score>0).sort((a,b)=>b.score-a.score).slice(0,top) };
 }
