@@ -5,7 +5,7 @@ export const operations = new Map();
 for (const file of readdirSync(new URL(".", import.meta.url), { withFileTypes: true })) {
   if (!file.isFile() || !/^operation-[a-z]+[.]mjs$/.test(file.name)) continue;
   const { definition, prepare } = await import(new URL(file.name, import.meta.url));
-  if (!/^(batch_[a-z]+|semantic_search)$/.test(definition.name) || operations.has(definition.name))
+  if (!/^(batch_[a-z]+|semantic_search|semantic_diff)$/.test(definition.name) || operations.has(definition.name))
     throw Error("Invalid Lev operation");
   operations.set(definition.name, { definition, prepare });
 }

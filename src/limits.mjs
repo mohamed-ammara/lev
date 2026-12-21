@@ -22,16 +22,25 @@ export function largestReplyValue(values) {
   return largest;
 }
 
-// An operation can add metadata or change the number of results. Require a
-// worst-case array entry and count before dispatch, including both encodings.
+// Most operations repeat one worst-case shape. When IDs vary in size, count
+// each known entry separately so one long ID doesn't penalize the entire list.
 export function checkOperationOutput({ key, replyBound }) {
-  const { count, largest } = replyBound ?? {};
-  if (!Number.isSafeInteger(count) || count < 0 || largest === undefined)
-    throw Error("Missing operation reply bound");
+  const { count, largest, entries } = replyBound ?? {};
   const empty = Buffer.byteLength(JSON.stringify(operationResult(key, [])));
-  const single = Buffer.byteLength(JSON.stringify(operationResult(key, [largest])));
-  if (empty + count * (single - empty) + 2 * Math.max(0, count - 1) > MAX_RESULT)
-    throw Error("Potential reply exceeds 2 MiB. Split the request.");
+  const size = entry => Buffer.byteLength(JSON.stringify(operationResult(key, [entry]))) - empty;
+  let bytes = empty;
+  if (Array.isArray(entries)) {
+    bytes += 2 * Math.max(0, entries.length - 1);
+    for (const entry of entries) {
+      bytes += size(entry);
+      if (bytes > MAX_RESULT) break;
+    }
+  } else {
+    if (!Number.isSafeInteger(count) || count < 0 || largest === undefined)
+      throw Error("Missing operation reply bound");
+    bytes += count * size(largest) + 2 * Math.max(0, count - 1);
+  }
+  if (bytes > MAX_RESULT) throw Error("Potential reply exceeds 2 MiB. Split the request.");
 }
 // Discard an oversized frame until LF without building a giant JS string.
 export async function* frames(input) {
