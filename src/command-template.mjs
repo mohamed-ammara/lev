@@ -11,18 +11,19 @@ function parse(ref) {
   if (!match) throw Error("Use a lowercase template name and optional @version");
   return { name: match[1], version: Number(match[2] || 0) };
 }
-function decode(raw) {
+async function readTemplate(file) {
+  const raw = await readFile(file);
   let data;
-  try { data = JSON.parse(raw); } catch { throw Error("Invalid template JSON"); }
-  if (typeof data?.column !== "string" || !data.column.trim() ||
+  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); }
+  catch { throw Error("Invalid template JSON or UTF-8"); }
+  if (typeof data?.column !== "string" || !data.column.trim() || !data.column.isWellFormed() ||
       Object.keys(data).some(k => !["question", "column", "choices"].includes(k)))
     throw Error("Expected column, question and optional choices");
-  const { question, choices } = validate({ ...dataFor(data), text: "" });
+  const { question, choices } = validate({ question: data.question, choices: data.choices, text: "" });
   if (choices.some(c => c.includes(",") || c.trim() !== c))
     throw Error("Template choices cannot contain commas or outer spaces");
   return { column: data.column, question, choices };
 }
-function dataFor({ question, choices }) { return { question, choices }; }
 async function list() {
   await mkdir(root, { recursive: true, mode: 0o700 });
   return (await readdir(root)).filter(f => /^[a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,5}[.]json$/.test(f))
@@ -38,16 +39,16 @@ export async function template(ref) {
   const { name, version } = parse(ref);
   const v = version || await latest(name);
   if (!v) throw Error("Unknown template");
-  return decode(await readFile(join(root, name + "@" + v + ".json"), "utf8"));
+  return readTemplate(join(root, name + "@" + v + ".json"));
 }
 export async function run([action, ref, input, output, ...extra], ctx) {
   if (extra.length) throw Error(help);
-  if (action === "list" && !ref) return list();
-  if (action === "show" && !input) return template(ref);
-  if (action === "create" && input && !output) {
+  if (action === "list" && ref === undefined) return list();
+  if (action === "show" && input === undefined) return template(ref);
+  if (action === "create" && input && output === undefined) {
     const { name, version } = parse(ref);
     if (version) throw Error("Versions are assigned automatically");
-    const data = decode(await readFile(input, "utf8"));
+    const data = await readTemplate(input);
     const id = name + "@" + (await latest(name) + 1);
     parse(id);
     await writeFile(join(root, id + ".json"), JSON.stringify(data), { flag: "wx", mode: 0o600 });

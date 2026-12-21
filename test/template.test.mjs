@@ -12,4 +12,12 @@ test("immutable templates can be pinned and reused", t => {
   const r = run("template","run","movie@1",write("x.csv","text\nA"),path("out.csv"));
   assert.equal(r.status,0,r.stderr);
   assert.match(read("out.csv"),/A,keep/);
+  assert.deepEqual(JSON.parse(run("template","list").stdout), ["movie@1","movie@2"]);
+  assert.equal(run("template","show","movie@1","").status,1);
+  const bad = Buffer.from('{"column":"text","question":"private?"}');
+  bad[bad.indexOf("private")] = 255;
+  const invalid = run("template","create","movie",write("bad.json",bad));
+  assert.equal(invalid.status,1);
+  assert.doesNotMatch(invalid.stderr,/private/);
+  assert.equal(JSON.parse(run("template","show","movie").stdout).choices[0],"x");
 });
