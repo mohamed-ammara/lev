@@ -77,6 +77,8 @@ Optional `--checkpoint DIR` saves completed chunks in a private directory as dig
 
 See [semantic file filtering](docs/filter.md) to retain only matching rows. Run `lev --help` to list installed local commands.
 
+Save a column, question and choices as a [versioned template](docs/template.md). Use `lev template run movie@1 movies.csv labels.csv` to reuse a specific revision.
+
 ## Choosing a worker limit
 
 Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
