@@ -91,7 +91,10 @@ export function cachedWorker(worker, root) {
       }
       const { keys, labels, misses, pending } = await cachePlan(items, config, root, signal);
       if (misses.size) {
-        const raw = await worker.run(pending, meter, config, signal, attempt);
+        // The scheduler completes every row, but calibration must count only
+        // distinct misses sent to the model. Never invent missing telemetry.
+        const report = info => meter?.({ ...info, liveItems: pending.length });
+        const raw = await worker.run(pending, report, config, signal, attempt);
         const fresh = JSON.parse(raw);
         if (!Array.isArray(fresh) || fresh.length !== pending.length ||
             pending.some((item, i) => !item.choices.includes(fresh[i])))

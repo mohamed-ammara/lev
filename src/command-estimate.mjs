@@ -65,7 +65,7 @@ export async function run([input, opt, ref, sampleFlag, n, ...extra], ctx) {
           if (!usage) complete = false;
           else if (!usage.cacheOnly) {
             used += usage.inputTokens + usage.outputTokens;
-            measured += size;
+            measured += usage.liveItems ?? size;
           }
         },
       });
@@ -73,10 +73,13 @@ export async function run([input, opt, ref, sampleFlag, n, ...extra], ctx) {
       throw Error(publicError(e, config.home));
     }
     report.sample_tokens = complete ? used : null;
+    report.sample_live_rows = complete ? measured : null;
     // If another process filled the cache during the scan, zero usage is
     // known but gives no live rate to extrapolate. Keep the local estimate.
-    if (complete && measured) report.estimated_tokens = Math.ceil(used * misses / measured);
-    if (measured) report.estimated_seconds = Math.ceil((performance.now() - start) * misses / measured / 1000);
+    if (complete && measured) {
+      report.estimated_tokens = Math.ceil(used * misses / measured);
+      report.estimated_seconds = Math.ceil((performance.now() - start) * misses / measured / 1000);
+    }
   }
   return report;
 }

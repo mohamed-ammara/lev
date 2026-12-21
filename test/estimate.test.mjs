@@ -56,6 +56,39 @@ test("estimation plans before cache hits and scans without writing history or ca
   assert.match(invalid.stderr, /LUNA_CACHE_DIR/);
 });
 
+test("calibration counts only live items when misses from different groups collapse", t => {
+  const { env, run, write, path } = task(t);
+  env.LUNA_CACHE_DIR = path("cache");
+  env.LUNA_MAX_WORKERS = "10";
+  const input = write("repeat.json", JSON.stringify(Array(500).fill({ text: "same" })));
+  const r = run("estimate", input, "--template", "task", "--sample", "10");
+  assert.equal(r.status, 0, r.stderr);
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.batches, 10);
+  assert.equal(report.sample_rows, 10);
+  assert.equal(report.sample_live_rows, 1);
+  assert.equal(report.sample_tokens, 22);
+  assert.equal(report.estimated_tokens, 220);
+  assert.ok(report.estimated_seconds > 0);
+});
+
+test("partly metered samples cannot calibrate token or time estimates", t => {
+  const { env, run, write } = task(t);
+  env.FAKE_CODEX = "mixed-meter";
+  env.LUNA_MAX_WORKERS = "2";
+  const rows = Array.from({ length: 26 }, (_, i) => ({ text: i < 13 ? "unmetered" : "ok" }));
+  const args = ["estimate", write("rows.json", JSON.stringify(rows)), "--template", "task"];
+  const local = JSON.parse(run(...args).stdout);
+  const r = run(...args, "--sample", "26");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr.match(/"input_tokens":/g)?.length, 1);
+  const sampled = JSON.parse(r.stdout);
+  assert.equal(sampled.sample_tokens, null);
+  assert.equal(sampled.sample_live_rows, null);
+  assert.equal(sampled.estimated_seconds, null);
+  assert.equal(sampled.estimated_tokens, local.estimated_tokens);
+});
+
 test("unmetered calibration reports unknown usage and keeps the local token estimate", t => {
   const { env, run, write } = task(t);
   env.FAKE_CODEX = "no-meter";

@@ -282,7 +282,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
                         : JSON.stringify(labels),
           },
         });
-        if (mode !== "no-meter")
+        if (mode !== "no-meter" && !(mode === "mixed-meter" && flag === "unmetered"))
           emit("thread/tokenUsage/updated", {
             tokenUsage: {
               last: {
