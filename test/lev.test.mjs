@@ -65,8 +65,8 @@ test("MCP handshake, tools and invalid inputs", async (t) => {
   assert.ok(replies[1].tools[0].inputSchema.properties.choices.maxItems >= 77);
   assert.equal(replies[0].protocolVersion, "2025-06-18");
   assert.deepEqual(
-    replies[1].tools.map((t) => t.name),
-    ["judge", "batch_judge", "batch_score"],
+    replies[1].tools.slice(0, 2).map((t) => t.name),
+    ["judge", "batch_judge"],
   );
   for (const reply of replies.slice(2, 6)) assert.equal(reply.isError, true);
   assert.equal(replies[1].tools[1].inputSchema.properties.items.minItems, 1);

@@ -40,7 +40,7 @@ For **other clients**, register a local stdio server named `lev` with the Node e
 
 Check the saved entry in the target client. For Codex CLI with `codex` on PATH, run `codex mcp get lev --json` again and verify the command, arguments, tier and enabled state. Keep private configuration out of chat.
 
-Confirm that the client discovers `judge`, `batch_judge` and `batch_score`. If a restart is needed first, test the local server separately. Launch the configured command and send these newline-delimited messages to stdin, then close stdin.
+Confirm that the client discovers `judge` and `batch_judge`. If a restart is needed first, test the local server separately. Launch the configured command and send these newline-delimited messages to stdin, then close stdin.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"lev-install-check","version":"1"}}}
@@ -48,6 +48,6 @@ Confirm that the client discovers `judge`, `batch_judge` and `batch_score`. If a
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ```
 
-Check that response 1 identifies Lev and response 2 lists all three tools. Discovery requires no live judgment. Skip live benchmarks and classification calls during installation.
+Check that response 1 identifies Lev and response 2 lists at least these two tools. Discovery requires no live judgment. Skip live benchmarks and classification calls during installation.
 
 Tell the user which app was configured, where Lev is installed, which checks passed, and whether they need to restart or open a new session. Distinguish local discovery from confirmation inside the app. If setup is incomplete, give the exact remaining step.

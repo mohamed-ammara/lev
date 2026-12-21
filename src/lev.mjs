@@ -2,9 +2,10 @@ import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
 import { version } from "./version.mjs";
-import { tool, batch as batchTool, score, scoreItems, validate, validateItems } from "./tools.mjs";
+import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
 
+import { operations, operationTools } from "./operations.mjs";
 import { once } from "node:events";
 let workers;
 try {
@@ -52,17 +53,17 @@ let queue = Promise.resolve(),
 function enqueue(id, params, bytes) {
   if (pending.size >= 32 || queuedBytes + bytes > 2 * MAX_FRAME)
     return error(id, -32000, "Lev queue full. Retry later.");
-  const scoring = params.name === score.name;
-  const many = scoring || params.name === batch.name;
-  let jobs, config;
+  const operation = operations.get(params.name);
+  const many = operation || params.name === batch.name;
+  let jobs, config, plan;
   try {
-    const items = scoring
-      ? scoreItems(params.arguments)
-      : many
-        ? validateItems(params.arguments)
-        : [validate(params.arguments)];
+    plan = operation?.prepare(params.arguments);
+    const items = plan?.items ?? (many
+      ? validateItems(params.arguments)
+      : [validate(params.arguments)]);
     checkOutput(items);
     jobs = planJobs(items, workers.length);
+    if (plan?.split) jobs = plan.split(items);
   } catch (e) {
     return failure(
       id,
@@ -83,8 +84,8 @@ function enqueue(id, params, bytes) {
   pending.set(id, {
     id,
     bytes,
+    plan,
     many,
-    scoring,
     jobs,
     config,
     progressToken,
@@ -115,7 +116,8 @@ async function runQueue() {
       if (signal.aborted) return;
       selectProfile(config);
       signal.addEventListener("abort", close, { once: true });
-      const answers = await runJobs(jobs, workers, {
+      const execute = active.plan?.execute ?? runJobs;
+      const labels = await execute(jobs, workers, {
         config,
         signal,
         onFailure(e, details) {
@@ -131,15 +133,26 @@ async function runQueue() {
               })
           : undefined,
       });
-      const labels = active.scoring ? answers.map(Number) : answers;
-      if (!signal.aborted)
-        await send({
+      if (signal.aborted) continue;
+      if (active.plan) {
+        const { key, finish } = active.plan;
+        const value = finish(labels);
+        const result = {
+          content: [{ type: "text", text: JSON.stringify(value) }],
+          structuredContent: { [key]: value },
+        };
+        if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024 - 4096)
+          await failure(id, "Reply exceeds 2 MiB. Split the request.");
+        else await send({ id, result });
+        continue;
+      }
+      await send({
           id,
           result: {
             content: [
               { type: "text", text: many ? JSON.stringify(labels) : labels[0] },
             ],
-            structuredContent: active.scoring ? { scores: labels } : many ? { labels } : { label: labels[0] },
+            structuredContent: many ? { labels } : { label: labels[0] },
           },
         });
     } catch (e) {
@@ -213,9 +226,9 @@ function dispatch(frame) {
       if (phase !== "ready")
         return error(id, -32002, "Complete MCP initialization first");
       if (method === "tools/list")
-        return send({ id, result: { tools: [tool, batch, score] } });
+        return send({ id, result: { tools: [tool, batch, ...operationTools] } });
       if (
-        ![tool.name, batch.name, score.name].includes(params?.name) ||
+        (![tool.name, batch.name].includes(params?.name) && !operations.has(params?.name)) ||
         !object(params.arguments)
       )
         return error(id, -32602, "Expected a known tool and arguments object");
