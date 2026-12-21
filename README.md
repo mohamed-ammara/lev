@@ -23,7 +23,15 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.7.0
+## What's new in v1.8.0
+
+Restart Lev and refresh your client's tool list to discover five new MCP tools. Existing calls keep their arguments and result formats.
+
+- Use [`batch_evaluate`](docs/evaluate.md) to check several criteria at once, or [`batch_extract`](docs/extract.md) to turn text into typed records.
+- Use [`batch_verify`](docs/verify.md) to locate a supporting quote in the source. Use [`batch_consensus`](docs/consensus.md) to see how often repeated judgments agree. Each vote consumes a separate model turn per batch.
+- Use [`semantic_diff`](docs/diff.md) to compare two versions of a collection. Lev matches records by ID and sends only edited text pairs to the model.
+
+## File processing and search in v1.7.0
 
 - [Classify a file](#classify-a-file-from-the-cli) with `lev judge` or [keep only matching rows](docs/filter.md) with `lev filter`. Both commands support checkpoints for long runs.
 - Save a [versioned template](docs/template.md) and [estimate usage](docs/estimate.md) before processing a file. Estimates run locally unless you add `--sample`.

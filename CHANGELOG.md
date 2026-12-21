@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 - 2026-12-21
+
+- Apply 2–20 named criteria to each text with `batch_evaluate`. Each criterion can have its own question and labels. (#5)
+- Extract typed records with `batch_extract`. Choose string, number or boolean fields and allow nulls for missing facts. (#8)
+- Repeat each judgment 2–9 times with `batch_consensus`. Results include the winning label, vote count and agreement. A tie returns a null label. (#9)
+- Request verbatim evidence with `batch_verify`. Lev returns the first matching quote with UTF-16 offsets and abstains when the quote is missing or invented. (#13)
+- Compare records by stable ID with `semantic_diff`. Lev identifies additions, removals and exact matches locally and sends only edited text pairs for judgment. (#15)
+- Check potential reply sizes before starting workers. Extraction, verification and consensus bypass the local result cache while sharing the configured worker pool and respecting per-call budgets.
+
 ## 1.7.0 - 2026-12-21
 
 - Classify CSV, JSONL and JSON files with `lev judge`. Add `--checkpoint DIR` to reuse completed chunks after an interruption. (#4)
