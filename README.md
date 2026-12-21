@@ -14,7 +14,7 @@ Copy this into Codex, Claude Code, Cursor, or another assistant that can run com
 Install Lev from https://github.com/mohamed-ammara/lev in this app.
 Follow the repository's INSTALL.md using my usual Codex login.
 On Windows, check for Codex Desktop before installing a separate CLI.
-Verify both tools and tell me if I need to restart.
+Verify all three tools and tell me if I need to restart.
 ```
 
 **Don't have Codex installed?** Your AI assistant can help install and configure it for you. Lev works with Claude Code, Cursor and other MCP clients, but uses only GPT-6 Luna Low through Codex for inference. You'll need a ChatGPT account with Luna access. No separate API key is needed.
@@ -232,7 +232,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers `judge` and `batch_judge`. The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers `judge`, `batch_judge` and `batch_score`. The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -249,6 +249,16 @@ Supply a nonempty `question`, a string `text`, and optionally 2–100 distinct s
 ```
 
 An example response is `billing`.
+
+### `batch_score`
+
+Score 1 to 10,000 texts against a shared rubric. Give the inclusive endpoints of an ascending scale with 2 to 100 integer values between -1,000,000 and 1,000,000.
+
+```json
+{"question":"How specific is the premise? 1 is vague, 5 has a concrete conflict.","scale":[1,5],"items":["A journey.","Two rivals must share the last lifeboat."]}
+```
+
+An example structured response is `{"scores":[1,5]}`. The text response is `[1,5]`. Scores follow input order and reflect model judgments. They are not calibrated probabilities.
 
 ### `batch_judge`
 
