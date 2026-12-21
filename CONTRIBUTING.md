@@ -10,9 +10,11 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd test` and `npm.cmd run check:releas
 - `src/config.mjs` discovers profiles, resolves preferences and locates Codex.
 - `src/lev.mjs` handles stdio messages, queued judgments and cancellation.
 - `src/tools.mjs` defines the tool schemas and shared input checks.
+- `src/operations.mjs` discovers batch operations. Each plan must supply `replyBound` with a maximum array length (`count`) and a representative `largest` entry that bounds both JSON encodings. Reserve any expanded payload in `expandedBytes` before constructing it.
 - `src/limits.mjs` bounds incoming frames and estimates reply sizes.
 - `src/version.mjs` loads the version from the package manifest.
 - `src/engine.mjs` starts and closes Codex workers.
+- `src/meter.mjs` handles diagnostics and isolates slow stderr pipes from MCP replies.
 - `src/batch-format.mjs` builds output schemas and validates labels.
 - `src/work-queue.mjs` plans batches and preserves result order.
 - `test/` covers the protocol, schema, scheduler and worker failure handling.

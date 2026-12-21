@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { checkProfile, model } from "./config.mjs";
+import { join } from "node:path";
+import { checkProfile, localPath, model, settings } from "./config.mjs";
+import { logRecord } from "./meter.mjs";
 import { version } from "./version.mjs";
 
 const lifetime = 7 * 86400000;
 let warned = false;
 function warn() {
-  if (!warned) console.error("Lev: cache unavailable. Continuing without it.");
+  if (!warned) logRecord("Lev: cache unavailable. Continuing without it.");
   warned = true;
 }
 
@@ -18,9 +19,9 @@ async function lookup(dir, key, choices) {
   const file = join(dir, key.slice(0, 4) + ".json");
   try {
     const entry = JSON.parse(await readFile(file, "utf8"));
+    if (entry?.key !== key || !Number.isSafeInteger(entry.time)) return;
     const age = Date.now() - entry.time;
-    if (entry.key === key && Number.isSafeInteger(entry.time) &&
-        age >= 0 && age < lifetime && Number.isInteger(entry.index) &&
+    if (age >= 0 && age < lifetime && Number.isInteger(entry.index) &&
         entry.index >= 0 && entry.index < choices.length)
       return choices[entry.index];
   } catch (e) {
@@ -41,18 +42,24 @@ async function save(dir, key, index) {
   }
 }
 
+export function validateCacheDir(root) {
+  if (root && !localPath(root)) throw Error("LUNA_CACHE_DIR must be an absolute local path");
+}
+
 export function cachedWorker(worker, root) {
   if (!root) return worker;
-  if (!isAbsolute(root)) throw Error("LUNA_CACHE_DIR must be an absolute path");
+  validateCacheDir(root);
   const dir = join(root, "lev-v1");
   return {
     close: () => worker.close(),
-    async run(items, meter, config, signal, attempt) {
+    async run(items, meter, config = settings(), signal, attempt) {
+      signal?.throwIfAborted();
       checkProfile(config.home);
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });
       } catch {
         warn();
+        signal?.throwIfAborted();
         return worker.run(items, meter, config, signal, attempt);
       }
       const keys = items.map(({ question, text, choices }) =>
@@ -60,13 +67,14 @@ export function cachedWorker(worker, root) {
           version, model, "low", config.home || join(homedir(), ".codex"),
           config.tier, question, text, choices,
         ])).digest("hex"));
-      const labels = [];
+      const labels = new Map();
       const misses = new Map();
       for (const [i, key] of keys.entries()) {
         signal?.throwIfAborted();
-        if (misses.has(key)) continue;
-        labels[i] = await lookup(dir, key, items[i].choices);
-        if (labels[i] === undefined) misses.set(key, i);
+        if (misses.has(key) || labels.has(key)) continue;
+        const hit = await lookup(dir, key, items[i].choices);
+        if (hit === undefined) misses.set(key, i);
+        else labels.set(key, hit);
       }
       signal?.throwIfAborted();
       if (misses.size) {
@@ -78,12 +86,16 @@ export function cachedWorker(worker, root) {
           throw Error("Invalid batch answer");
         let n = 0;
         for (const [key, i] of misses) {
-          signal?.throwIfAborted();
-          labels[i] = fresh[n++];
-          await save(dir, key, items[i].choices.indexOf(labels[i]));
+          const label = fresh[n++];
+          labels.set(key, label);
+          // A deadline during best-effort writes must not discard a paid result.
+          if (!signal?.aborted) await save(dir, key, items[i].choices.indexOf(label));
         }
+      } else {
+        // Internal accounting only. No Codex turn or stderr usage event.
+        meter?.({ cacheOnly: true, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
       }
-      return JSON.stringify(keys.map((key, i) => labels[misses.get(key) ?? i]));
+      return JSON.stringify(keys.map(key => labels.get(key)));
     },
   };
 }

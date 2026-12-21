@@ -2,6 +2,10 @@ import { fileURLToPath } from "node:url";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+// Direct worker and scheduler tests also run inside the test process.
+delete process.env.LUNA_CACHE_DIR;
+delete process.env.LUNA_STATS;
+delete process.env.LUNA_PROJECT;
 export const cwd = fileURLToPath(new URL("../", import.meta.url));
 export const hello = {
   jsonrpc: "2.0",
