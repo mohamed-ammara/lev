@@ -1051,6 +1051,8 @@ test(
     const { env } = fixture(t);
     env.LUNA_MAX_WORKERS = "12";
     const child = spawn(process.execPath, args, { env, cwd });
+    let diagnostics = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { diagnostics += chunk; });
     t.after(() => child.kill());
     const reader = createInterface({ input: child.stdout })[
       Symbol.asyncIterator
@@ -1073,7 +1075,7 @@ test(
       const message = JSON.parse(line);
       if (message.id !== undefined) replies.push(message);
     }
-    assert.equal((await closed)[0], 0);
+    assert.equal((await closed)[0], 0, diagnostics);
     assert.deepEqual(
       replies.map((r) => r.id),
       [2],
@@ -1084,6 +1086,17 @@ test(
     );
   },
 );
+
+test("Windows retires a slow worker after EOF and reuses its slot", {
+  skip: process.platform !== "win32",
+}, (t) => {
+  const { env, run } = fixture(t, "slow-exit");
+  env.LUNA_MAX_WORKERS = "1";
+  const { out } = run([call(1, "bad"), call(2, "ok")]);
+  assert.match(out[0].result.content[0].text, /Invalid batch JSON/);
+  assert.equal(out[1].result.structuredContent.label, "yes");
+  assert.equal(readFileSync(env.TRACE, "utf8"), "taskkill");
+});
 
 test("benchmark gives one worker time for all twenty waves", (t) => {
   const { env, root } = fixture(t, "benchmark-timeout");

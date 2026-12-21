@@ -2,6 +2,22 @@
 
 When comparing versions, run `lev doctor` and keep the profile, worker limit, service tier and input the same. Global Codex instructions can change token counts and labels.
 
+## v1.5.0 live checks
+
+On December 21, 2026 we tested the local v1.5.0 build based on `17468c3` on Windows with Node 26.12.1, Codex CLI 0.179.0 and GPT-6 Luna Low on Standard. Each call used a fresh server. Times cover the MCP tool call after discovery. Token counts are per call and include all worker batches.
+
+| Workload | Trials | Worker limit | Batches per call | Result in each trial | Seconds in trial order | Input / output tokens |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| `batch_score` | 3 | 10 | 2 | 30/30 exact scores | 3.24, 3.78, 3.54 | 1,087 / 142 |
+| `batch_rank` | 3 | 10 | 2 | 6/6 relevant in the top six | 3.29, 4.74, 3.79 | 1,716 / 142 |
+| `batch_dedupe` | 3 | 10 | 5 | All 8 groups correct | 4.32, 4.14, 5.32 | 4,790 / 535 |
+| `batch_judge` on the [public sample](#rebuilding-the-public-sample) | 1 | 30 | 30 | 812/1,000 labels correct | 14.71 | 47,903 / 5,953 |
+| `batch_judge` on [mixed.json](mixed.json) | 1 | 10 | 4 | 100/100 labels correct | 5.94 | 4,794 / 544 |
+
+We rotated the order of the three new tools across rounds and reused the same synthetic tickets. Scoring used five priority levels from feature requests to outages affecting everyone. Ranking selected six reports of missing password reset emails from 30 tickets. Deduplication compared all 120 pairs of 16 reports. The returned groups matched four triples and four singletons, with no missing or extra duplicate pairs. Expected answers stayed out of the requests.
+
+All 11 calls completed and all 61 batches reported usage. No cached input tokens were reported. Memory sampling was incomplete on the public call. These small, repeated examples check specific behaviors. They cannot establish general accuracy or a speed improvement over previous releases.
+
 ## v1.4.0 task grouping
 
 Two Colab studies on December 19, 2026 compared v1.3.0 (`2190cde`) with v1.4.0-rc.1 using GPT-6 Luna Low on Standard, Node 24.24.0 and Codex 0.179.0. The Linux x86-64 runtime reported eight logical CPUs and 50.99 GiB RAM. Each trial started a fresh Lev server. Timing covers the MCP tool call after discovery. We waited ten seconds between trials. Both versions received identical MCP inputs, and the scorer kept expected answers out of the prompts.

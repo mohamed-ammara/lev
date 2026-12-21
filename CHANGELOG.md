@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 - 2026-12-21
+
+- Add `batch_score` for 1–10,000 texts on a caller-defined scale of 2–100 consecutive integers. Scores follow input order. (#2)
+- Add `batch_rank` for 1–10,000 texts. Lev scores every text from 1 to 100, preserves input order for ties and optionally returns only the top `k`. (#6)
+- Add `batch_dedupe` for 2–100 short texts. Lev compares all pairs and returns groups of original indices, including singletons. (#7)
+- All three tools share Lev's existing queue, worker limit, cancellation and usage reporting. Restart the server to discover them.
+
 ## 1.4.3 - 2026-12-21
 
 - Keep MCP replies and shutdown responsive when clients leave stderr unread. Limit queued diagnostics and report dropped records when the pipe drains.

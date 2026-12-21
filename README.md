@@ -2,7 +2,7 @@
 
 # Lev
 
-Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server for classifying text with GPT-6 Luna through the Codex CLI. Give it a question and a list of allowed answers. Lev returns one label per item, in the order you supplied them.
+Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, score, rank and group duplicate texts.
 
 Use it to route support tickets, filter documents, or check whether a request includes a deadline. Lev runs over stdio, has no runtime npm dependencies, and uses your existing ChatGPT login in Codex.
 
@@ -23,7 +23,11 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.4.3
+## What's new in v1.5.0
+
+Three new [batch tools](#tools) let you score tickets by urgency, rank search results by relevance or group reports of the same issue. Restart Lev and refresh your client's tool list. Existing `judge` and `batch_judge` calls need no changes.
+
+## Usage reporting in v1.4.3
 
 Lev keeps answering MCP calls even when a client stops reading stderr. Token usage and sanitized batch failures remain enabled by default. If Codex reports usage for a turn that fails or returns an invalid answer, Lev marks that usage record with `"failed": true`. A separate `batch_failure` describes the failure.
 
@@ -236,7 +240,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers `judge` and `batch_judge`. The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all five [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -254,8 +258,6 @@ Supply a nonempty `question`, a string `text`, and optionally 2–100 distinct s
 
 An example response is `billing`.
 
-Additional batch tools advertise their arguments and structured results through MCP `tools/list`. See the [operation guides](docs/) for examples. Each call shares Lev's queue, worker limit, cancellation and reply size limits.
-
 ### `batch_judge`
 
 Supply 1–10,000 independent items. Each item uses the same fields as `judge` and can have its own choices.
@@ -271,6 +273,18 @@ Supply 1–10,000 independent items. Each item uses the same fields as `judge` a
 
 An example response is `["no", "yes"]`, returned as JSON in the MCP text content. Lev checks that every answer belongs to its item's choices. A valid label can still be factually wrong. Lev does not produce calibrated probabilities.
 
+### `batch_score`
+
+[Score 1–10,000 texts](docs/score.md) against one rubric. Set `scale` to two inclusive endpoints, such as `[1, 5]`. The scale can contain 2–100 consecutive integers. Lev returns `scores` in input order.
+
+### `batch_rank`
+
+[Rank 1–10,000 texts](docs/rank.md) against one rubric. Each entry in `ranking` contains a zero-based `index` and a `score` from 1 to 100. Ties preserve input order. Setting `top_k` shortens the reply. Lev still scores every text.
+
+### `batch_dedupe`
+
+[Group 2–100 short texts](docs/dedupe.md) by meaning. Each entry in `groups` lists the original zero-based indices, including groups of one. Lev compares every pair, so 100 texts require **4,950 judgments**. Progress counts pairs. Review the groups before removing anything.
+
 ## How batching works
 
 Lev queues tool calls and processes one call at a time using the [configured worker limit](#choosing-a-worker-limit). Each worker reuses one Codex process and creates an ephemeral thread for each batch. Lev captures the profile path and tier when it accepts each call, including queued calls. Changing the login within the same directory requires a restart. Items in a worker batch share one model context. The instructions ask Luna to judge each item independently, but one item can influence another. Use separate calls for records from different trust boundaries. All items use the same general instructions. Include any task-specific criteria directly in the question.
@@ -279,7 +293,7 @@ With the default limit and 1,000 short items sharing one question and choice lis
 
 The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. Repeated texts are still evaluated separately.
 
-Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Both tools return text plus structured output under `label` or `labels`. Send a progress token for item counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
+Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking` or `groups`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
 
