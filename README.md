@@ -14,7 +14,7 @@ Copy this into Codex, Claude Code, Cursor, or another assistant that can run com
 Install Lev from https://github.com/mohamed-ammara/lev in this app.
 Follow the repository's INSTALL.md using my usual Codex login.
 On Windows, check for Codex Desktop before installing a separate CLI.
-Verify both tools and tell me if I need to restart.
+Verify the installed tools and tell me if I need to restart.
 ```
 
 **Don't have Codex installed?** Your AI assistant can help install and configure it for you. Lev works with Claude Code, Cursor and other MCP clients, but uses only GPT-6 Luna Low through Codex for inference. You'll need a ChatGPT account with Luna access. No separate API key is needed.
@@ -249,6 +249,8 @@ Supply a nonempty `question`, a string `text`, and optionally 2–100 distinct s
 ```
 
 An example response is `billing`.
+
+Additional batch tools advertise their arguments and structured results through MCP `tools/list`. See the [operation guides](docs/) for examples. Each call shares Lev's queue, worker limit, cancellation and reply size limits.
 
 ### `batch_judge`
 

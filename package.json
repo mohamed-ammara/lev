@@ -22,7 +22,7 @@
     "setup": "node src/cli.mjs setup",
     "check:release": "node test/check-release.mjs",
     "start": "node src/lev.mjs",
-    "test": "node --test test/lev.test.mjs test/onboarding.test.mjs test/runtime.test.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
     "benchmark": "node benchmarks/run.mjs"
   }
 }
