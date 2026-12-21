@@ -55,7 +55,7 @@ export async function classify(items, config, workers, checkpoint, hooks = {}) {
   }
   let labels;
   try {
-    labels = await adaptiveBulk(items, workers, { config, record: hooks.record });
+    labels = await adaptiveBulk(items, workers, { config, record: hooks.record, onFailure: hooks.onFailure });
   } catch (e) {
     throw Error(publicError(e, config.home));
   }

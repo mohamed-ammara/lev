@@ -71,10 +71,17 @@ export async function work(id,generation,ctx) {
   const previous = await read(id,"state");
   if (previous.state!=="queued" || previous.generation!==generation) return;
   const info = {id,pid:process.pid,started:Date.now()};
-  const report = state => save(id,"state",{...info,state,updated:Date.now()});
+  let current, writing=Promise.resolve();
+  const report = state => {
+    const snapshot={...info,...current,state,updated:Date.now()};
+    writing=writing.catch(()=>{}).then(()=>save(id,"state",snapshot));
+    return writing;
+  };
+  let pulse;
   const cancelled = Error("cancelled");
   async function control(tally) {
-    Object.assign(info,tally);
+    current=tally;
+    clearInterval(pulse);
     let request = await read(id,"control");
     if (request==="pause") {
       await report("paused");
@@ -86,6 +93,7 @@ export async function work(id,generation,ctx) {
     if (request==="cancel") throw cancelled;
     if (request!=="run") throw Error("Invalid control state");
     await report("running");
+    pulse=setInterval(()=>report("running").catch(()=>{}),1000);
   }
   try {
     await control({});
@@ -93,8 +101,10 @@ export async function work(id,generation,ctx) {
     info.workers=ctx.limit;
     const results=await execute(flow,ctx,control);
     Object.assign(info,results);
+    clearInterval(pulse);
     await report("completed");
   } catch(e) {
+    clearInterval(pulse);
     if (e!==cancelled) info.reason = e.message?.startsWith("Workflow token threshold")
       ? "Workflow budget reached" : "Check workflow, profile, input and output paths";
     await report(e===cancelled ? "cancelled" : "failed");

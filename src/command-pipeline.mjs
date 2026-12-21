@@ -4,6 +4,7 @@ import { open, mkdir, link, unlink, lstat, readFile } from "node:fs/promises";
 import { rows } from "./file-rows.mjs";
 import { classify } from "./file-judge.mjs";
 import { validate } from "./tools.mjs";
+import { planJobs } from "./work-queue.mjs";
 import { workerPool } from "./engine.mjs";
 
 export const help = "pipeline WORKFLOW.json";
@@ -62,8 +63,15 @@ export async function execute(flow,ctx,control=async()=>{}) {
   catch (e) { if (e.code!=="ENOENT") throw e; }
   if (checkpoint) await mkdir(checkpoint,{recursive:true,mode:0o700});
   const {config,limit} = ctx;
-  const workers = workerPool(limit);
   const tally = {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0};
+  Object.assign(tally,{busy:0,judged:0,reused:0,retries:0,failures:0});
+  const workers = workerPool(limit).map(worker => ({
+    async run(...args) {
+      tally.busy++;
+      try { return await worker.run(...args); }
+      finally { tally.busy--; }
+    },
+  }));
   const memory = new Map();
   const top = [];
   const last = stages.at(-1);
@@ -74,10 +82,14 @@ export async function execute(flow,ctx,control=async()=>{}) {
     if (max_tokens && (tally.tokens>=max_tokens || tally.missing_usage))
       throw Error("Workflow token threshold reached or usage unavailable");
     const items = texts.map(text=>validate({question,text,choices}));
+    const planned = planJobs(items,workers.length);
     return classify(items,config,workers,checkpoint,{
       hit:()=>{tally.checkpoint_hits+=items.length;},
-      record:({usage})=>{
+      onFailure:(_,details)=>{ tally.failures++; if (details.retry) tally.retries++; },
+      record:({usage,index})=>{
         tally.turns++;
+        tally.judged+=planned[index].length;
+        if (!usage) tally.reused+=planned[index].length;
         if (usage) tally.tokens+=usage.inputTokens+usage.outputTokens;
         else tally.missing_usage++;
       },
