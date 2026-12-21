@@ -1,16 +1,9 @@
-import { createWorker } from "./engine.mjs";
 import { runJobs } from "./work-queue.mjs";
 
-// Use fresh, uncached workers for operations requiring independent model turns
-// or non-label responses. The server serializes calls, including this one.
-export async function freshJobs(jobs, pool, options) {
-  const workers = Array.from({ length: Math.min(pool.length, jobs.length) }, createWorker);
-  const close = () => workers.forEach(worker => worker.close());
-  options.signal.addEventListener("abort", close, { once: true });
-  try {
-    return await runJobs(jobs, workers, options);
-  } finally {
-    options.signal.removeEventListener("abort", close);
-    close();
-  }
+// Each batch already gets an ephemeral thread. Bypass the label cache for
+// this call only, keeping the same worker slots, budgets and cancellation.
+export function freshJobs(jobs, pool, options) {
+  return runJobs(jobs, pool, {
+    ...options, config: { ...options.config, bypassCache: true },
+  });
 }

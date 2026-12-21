@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { planBatch, runJobs, splitJobs } from "../src/work-queue.mjs";
 import { workerPool, close } from "../src/engine.mjs";
-import { settings } from "../src/config.mjs";
+import { meteringEnabled, settings } from "../src/config.mjs";
+import { finishMeter } from "../src/meter.mjs";
 import { validateItems } from "../src/tools.mjs";
 
 const [workload, policy, flag, ...extra] = process.argv.slice(2);
@@ -36,6 +37,10 @@ const rows =
 const items = validateItems({
   items: rows.map(({ expected, ...item }) => item),
 });
+// This runner uses the scheduler directly, without spawning the MCP server.
+// Keep the historical workload independent of local cache and history settings.
+delete process.env.LUNA_CACHE_DIR;
+process.env.LUNA_STATS = "0";
 // Historical policies were measured with a fixed ten-slot pool.
 const workers = workerPool(10);
 const legacy = policy === "before" && workload === "edge";
@@ -56,6 +61,7 @@ if (!flag) {
   process.exit(0);
 }
 const records = [];
+meteringEnabled();
 const options = {
   config: { ...settings(), tier: "standard" },
   record: (r) => records.push(r),
@@ -92,4 +98,5 @@ try {
   );
 } finally {
   close();
+  finishMeter();
 }
