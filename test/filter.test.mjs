@@ -13,3 +13,12 @@ test("filter preserves all columns and drops negatives", t => {
   assert.deepEqual(JSON.parse(read("out.json")), JSON.parse(read("in.json")));
   assert.deepEqual(JSON.parse(r.stdout), { rows:1, matches:1 });
 });
+
+import { prepare } from "../src/operation-filter.mjs";
+import { invoke } from "./operation-helper.mjs";
+test("MCP filtering returns only matching indices",t=>{
+  const args={condition:"Relevant?",items:["one","two"]};
+  assert.deepEqual(prepare(args).finish(["no","yes"]),[1]);
+  assert.deepEqual(invoke(t,"batch_filter",args).structuredContent.indices,[0,1]);
+  assert.throws(()=>prepare({...args,source:"untrusted"}));
+});
