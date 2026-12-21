@@ -36,6 +36,10 @@ test("file commands validate metering before work and keep stats available", t =
   const input = write("in.jsonl", '{"text":"one"}');
   env.LUNA_METER = "invalid";
   for (const name of ["judge", "filter"]) {
+    assert.equal(run(name, "--help").status, 0);
+    const extra = run(name, "--help", "extra");
+    assert.equal(extra.status, 1);
+    assert.match(extra.stderr, /Unexpected arguments/);
     const r = run(name, input, "--column", "text", "--question", "Keep?", "--output", path("out.jsonl"));
     assert.equal(r.status, 1);
     assert.match(r.stderr, /LUNA_METER/);
