@@ -6,10 +6,20 @@ import { environment } from "./config.mjs";
 // returns. Only the relay touches that pipe. The MCP process writes to a
 // Node-created asynchronous pipe and never waits for a slow log reader.
 let relay, disabled = false, blocked = false, dropped = 0;
+let ready = false, shutdownTimer;
+
+function boundShutdown(ms) {
+  clearTimeout(shutdownTimer);
+  shutdownTimer = setTimeout(() => {
+    relay.stdin.destroy();
+    relay.kill("SIGKILL");
+  }, ms);
+}
 
 function startRelay() {
-  const child = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stderr)"], {
-    stdio: ["pipe", "ignore", 2],
+  const script = 'process.stdout.write("ready"); process.stdin.pipe(process.stderr)';
+  const child = spawn(process.execPath, ["-e", script], {
+    stdio: ["pipe", "pipe", 2],
     windowsHide: true,
     env: { ...environment(), NODE_OPTIONS: "" },
   });
@@ -18,12 +28,24 @@ function startRelay() {
     child.stdin?.destroy();
   }
   child.once("error", disable);
+  child.once("close", () => clearTimeout(shutdownTimer));
+  child.stdout.on("error", disable);
+  child.stdout.once("data", () => {
+    ready = true;
+    if (finished) boundShutdown(1000);
+  });
   child.stdin.on("error", disable);
   child.once("exit", disable);
   child.stdin.on("drain", () => {
     blocked = false;
     reportDropped();
   });
+  // A CLI cleanup callback can produce the first warning after the command
+  // has returned. Let the event loop reach beforeExit even in that case.
+  child.unref();
+  child.stdin.unref();
+  child.stdout.unref();
+  process.once("beforeExit", finishMeter);
   return child;
 }
 
@@ -38,7 +60,10 @@ export function logRecord(record) {
   if (disabled || finished) return;
   try {
     const line = typeof record === "string" ? record : JSON.stringify(record);
-    direct ??= process.stderr.isTTY || fstatSync(2).isFile();
+    if (direct === undefined) {
+      const stat = fstatSync(2);
+      direct = stat.isFile() || stat.isCharacterDevice() || !!process.stderr.isTTY;
+    }
     if (direct) {
       console.error(line);
       return;
@@ -56,12 +81,11 @@ export function logRecord(record) {
 export function finishMeter() {
   if (finished) return;
   finished = true;
-  if (!relay?.stdin || relay.exitCode !== null || relay.signalCode !== null) return;
+  process.removeListener("beforeExit", finishMeter);
+  if (disabled || !relay?.stdin || relay.exitCode !== null || relay.signalCode !== null) return;
   reportDropped();
   relay.stdin.end();
-  const timer = setTimeout(() => {
-    relay.stdin.destroy();
-    relay.kill("SIGKILL");
-  }, 1000);
-  relay.once("close", () => clearTimeout(timer));
+  // Allow a cold Node process to start before charging its flush time.
+  // Both a stalled startup and a reader that never drains remain bounded.
+  boundShutdown(ready ? 1000 : 5000);
 }

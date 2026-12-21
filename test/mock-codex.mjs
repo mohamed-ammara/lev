@@ -451,8 +451,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let injected = false;
   cp.spawn = (command, args, opts) => {
     if (command === process.execPath && args[0] === "-e" &&
-        args[1] === "process.stdin.pipe(process.stderr)")
+        args[1].includes("process.stdin.pipe(process.stderr)")) {
+      if (mode === "slow-relay")
+        return spawn(command, ["-e", "setTimeout(() => {" + args[1] + "}, 1250)"], opts);
+      if (mode === "missing-relay")
+        return spawn(join(process.env.HOME, "missing-relay"), args, opts);
       return spawn(command, args, opts);
+    }
     for (const setting of [
       "include_environment_context=false",
       "include_permissions_instructions=false",

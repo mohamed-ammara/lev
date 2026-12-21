@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 - 2026-12-21
+
+- Let `lev doctor` and `lev setup` exit after a late cleanup warning when stderr is piped. Give a cold logging helper time to start before its one-second flush window.
+- Count expanded `batch_dedupe` pair text against the queue budget before creating the pairs. Release the reservation on cancellation.
+- Check each operation's largest possible reply, including structured results and escaped text, before sending work to Codex.
+- Include zero-based text indices in scoring, ranking and deduplication validation errors.
+- Keep warm workers when cancellation arrives while a completed reply is draining. Prefer the native Codex worker in recognized Windows npm and pnpm packages to avoid losing track of it when a launcher exits.
+
 ## 1.5.0 - 2026-12-21
 
 - Add `batch_score` for 1–10,000 texts on a caller-defined scale of 2–100 consecutive integers. Scores follow input order. (#2)

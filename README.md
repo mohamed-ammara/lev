@@ -23,7 +23,11 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.5.0
+## What's new in v1.5.1
+
+`lev doctor` and `lev setup` now exit after reporting a temporary workspace cleanup failure, even when an assistant captures stderr. The three new batch tools identify invalid texts by index. Large deduplication calls can return a queue-full error sooner because Lev reserves space for every comparison.
+
+## Batch tools in v1.5.0
 
 Three new [batch tools](#tools) let you score tickets by urgency, rank search results by relevance or group reports of the same issue. Restart Lev and refresh your client's tool list. Existing `judge` and `batch_judge` calls need no changes.
 
@@ -31,7 +35,7 @@ Three new [batch tools](#tools) let you score tickets by urgency, rank search re
 
 Lev keeps answering MCP calls even when a client stops reading stderr. Token usage and sanitized batch failures remain enabled by default. If Codex reports usage for a turn that fails or returns an invalid answer, Lev marks that usage record with `"failed": true`. A separate `batch_failure` describes the failure.
 
-To keep a complete log, continuously read stderr or redirect it to a file. For pipes, Lev starts one extra Node process on the first report. If the reader falls behind, Lev bounds the queue and reports the number of discarded records in `meter_dropped` when writing resumes. On shutdown, the helper has one second to finish. Unwritten records can be lost.
+To keep a complete log, continuously read stderr or redirect it to a file. For pipes, Lev starts one extra Node process on the first report. If the reader falls behind, Lev bounds the queue and reports the number of discarded records in `meter_dropped` when writing resumes. At shutdown Lev allows up to five seconds for a helper still starting, then one second to finish writing. Unwritten records can be lost.
 
 To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev. Running `lev setup` with that setting now includes it in the generated client entry.
 
@@ -203,7 +207,7 @@ Run `npm run doctor` anytime to check the CLI, ChatGPT login and Luna Low model 
 
 ### Windows Desktop detection
 
-Lev searches Windows `PATH` in order for `codex.exe` (including executable shims), npm's Codex entry point or a recognized pnpm global installation. Lev reads the package path from recognized pnpm 10–12 global layouts without running `.cmd` scripts. If your pnpm or Volta setup uses a different layout and detection fails, install the standalone CLI or use Codex Desktop.
+Lev searches Windows `PATH` in order for `codex.exe` (including executable shims), npm's Codex entry point or a recognized pnpm global installation. Lev reads the package path from recognized pnpm 10–12 global layouts without running `.cmd` scripts. When Lev finds the package's native Windows binary, it launches that worker directly so it can stop the process on cancellation. Otherwise it uses the JavaScript launcher. If your pnpm or Volta setup uses a different layout and detection fails, install the standalone CLI or use Codex Desktop.
 
 If no supported CLI is on `PATH`, Lev uses Windows PowerShell to find the newest healthy, Store-signed `OpenAI.Codex` package registered for the current user. Other ChatGPT packages do not qualify. No app launch or manual path changes are needed. Look for `(Desktop)` next to the CLI version in `npm run doctor`.
 
@@ -297,7 +301,7 @@ Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initializ
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
 
-Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls totaling 16 MiB and rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
+Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls with a combined budget of 16 MiB for request frames and expanded deduplication pair text. It rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. Lev waits up to two seconds for a retiring worker to release its pipes. Detached descendants can outlive the launcher. An abrupt process kill bypasses cleanup.
 

@@ -63,6 +63,19 @@ function fixture(t) {
   return { root, home, file, run };
 }
 
+test("doctor and setup exit after a late workspace warning on piped stderr", (t) => {
+  const { root, run } = fixture(t);
+  for (const command of ["doctor", "setup"]) {
+    const result = run(command, command === "setup" ? "1\nstandard\nn\n" : "", {
+      FAKE_CODEX: "lifecycle", TRACE: join(root, "trace"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Signed in with ChatGPT/);
+    assert.match(result.stderr, /could not remove a temporary workspace/);
+    assert.doesNotMatch(result.stderr, /private cleanup path/);
+  }
+});
+
 test("doctor warns about global instructions and setup preserves the clean profile check", (t) => {
   const { root, home, run } = fixture(t);
   writeFileSync(join(home, "AGENTS.md"), "private sentinel");
@@ -301,6 +314,30 @@ test("Windows discovery resolves pnpm targets without invoking shims", async (t)
       writeFileSync(shim, bad);
       await assert.rejects(lookup(), /CLI not found/);
     }
+  }
+});
+
+test("Windows tracks native npm and pnpm workers even if the launcher exits early", {
+  skip: !["x64", "arm64"].includes(process.arch),
+}, async (t) => {
+  const { root } = fixture(t);
+  const platform = "codex-win32-" + process.arch;
+  const target = (process.arch === "x64" ? "x86_64" : "aarch64") + "-pc-windows-msvc";
+  for (const [layout, vendor, bin] of [
+    ["npm", "node_modules/@openai/" + platform, "bin"],
+    ["pnpm", "../" + platform, "bin"],
+    ["legacy", ".", "codex"],
+  ]) {
+    const dir = join(root, layout);
+    const js = layout === "pnpm" ? installShim(dir, "global/5").js
+      : join(dir, "node_modules/@openai/codex/bin/codex.js");
+    mkdirSync(join(js, ".."), { recursive: true });
+    writeFileSync(js, "");
+    const native = join(realpathSync.native(js), "../..", vendor, "vendor", target, bin);
+    mkdirSync(native, { recursive: true });
+    const exe = join(native, "codex.exe");
+    writeFileSync(exe, "");
+    assert.deepEqual(await windowsCodex(dir, () => assert.fail()), [exe, []]);
   }
 });
 

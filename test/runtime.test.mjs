@@ -77,6 +77,35 @@ test("batch_score returns integers and rejects invalid scales and texts", (t) =>
   for (const r of out.slice(1)) assert.equal(r.result.isError, true);
 });
 
+test("expanded pair text counts against the queue and is released on cancellation", (t) => {
+  const { run } = fixture(t);
+  const pairCall = (id) => packet(id, "tools/call", {
+    name: "batch_dedupe", arguments: { items: Array(100).fill("x".repeat(790)) },
+  });
+  const cancel = (requestId) => packet(undefined, "notifications/cancelled", { requestId });
+  const { out } = run([
+    call(1, "hang"), pairCall(2), pairCall(3), pairCall(4),
+    cancel(2), pairCall(5), cancel(3), cancel(5), cancel(1), call(6, "ok"),
+  ]);
+  assert.deepEqual(out.map(r => r.id), [4, 6]);
+  assert.equal(out[0].error.code, -32000);
+  assert.equal(out[1].result.structuredContent.label, "yes");
+});
+
+test("all new batch tools identify the invalid input without sending a turn", (t) => {
+  const { run } = fixture(t);
+  const { out, stderr } = run(["batch_score", "batch_rank", "batch_dedupe"].map((name, i) =>
+    packet(i + 1, "tools/call", {
+      name, arguments: { question: "?", items: ["ok", null], ...(i ? {} : { scale: [1, 2] }) },
+    })));
+  assert.equal(out.length, 3);
+  for (const { result } of out) {
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Item 1: text must be a string");
+  }
+  assert.equal(stderr, "");
+});
+
 test("invalid requests and parameters return protocol errors without stack traces", (t) => {
   const { out } = fixture(t).run([
     null,
@@ -869,6 +898,15 @@ test("recycling waits for worker exit and handles cleanup errors", (t) => {
   assert.match(stderr, /temporary workspace/);
   assert.doesNotMatch(stderr, /private cleanup path/);
 });
+test("cold relay starts before the flush deadline and a missing relay leaves replies intact", (t) => {
+  for (const mode of ["slow-relay", "missing-relay"]) {
+    const { out, stderr } = fixture(t, mode).run([call(1, "ok")]);
+    assert.equal(out[0].result.structuredContent.label, "yes");
+    if (mode === "slow-relay") assert.equal(JSON.parse(stderr).input_tokens, 19);
+    else assert.equal(stderr, "");
+  }
+});
+
 test("cancelled queued calls immediately release IDs, slots and bytes", (t) => {
   const cancel = (requestId) =>
     packet(undefined, "notifications/cancelled", { requestId });
@@ -918,6 +956,46 @@ test("malformed UTF-8 and unpaired surrogates are rejected before inference", (t
     { choices: ["ok", "\ud800"] },
   ])
     assert.throws(() => validate({ question: "?", text: "ok", ...override }));
+});
+
+test("late cancellation during stdout drain leaves the worker warm", (t) => {
+  const { env } = fixture(t);
+  env.LUNA_MAX_WORKERS = "1";
+  const probe = `
+    import { PassThrough, Writable } from "node:stream";
+    import { workerPool } from "./src/engine.mjs";
+    const input = new PassThrough();
+    const worker = workerPool(1)[0];
+    let closes = 0;
+    worker.close = () => { closes++; };
+    worker.run = async () => '["yes"]';
+    const sink = new Writable({ highWaterMark: 1, write(chunk, enc, done) {
+      const { id } = JSON.parse(chunk);
+      if (id === 1) {
+        input.write(${JSON.stringify(lines([packet(undefined, "notifications/cancelled", { requestId: 1 })]))});
+        setImmediate(() => {
+          console.error("while draining", closes);
+          input.end(${JSON.stringify(lines([call(2, "ok")]))});
+          done();
+        });
+      } else {
+        if (id === 2) console.error("second reply", closes);
+        done();
+      }
+    }});
+    Object.defineProperty(process, "stdin", { value: input });
+    Object.defineProperty(process, "stdout", { value: sink });
+    input.write(${JSON.stringify(handshake + lines([call(1, "ok")]))});
+    await import("./src/lev.mjs");
+    console.error("shutdown", closes);
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+    env, cwd, encoding: "utf8", timeout: 8000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stderr.trim().split(/\r?\n/), [
+    "while draining 0", "second reply 0", "shutdown 1",
+  ]);
 });
 
 test("slow stdout bounds buffering and resumes without losing replies", (t) => {

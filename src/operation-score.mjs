@@ -1,50 +1,33 @@
-import { tool, batch, validate } from "./tools.mjs";
+import { validate } from "./tools.mjs";
+import { define, fields, object, question, texts, checkTexts } from "./operation.mjs";
 
-export const definition = {
-  name: "batch_score",
-  description: "Score each text independently on an inclusive integer scale [min, max] with 2 to 100 values. Higher means a stronger match. Describe the rubric in question. Returns scores in input order.",
-  annotations: batch.annotations,
-  inputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["question", "items", "scale"],
-    properties: {
-      question: tool.inputSchema.properties.question,
-      scale: {
-        type: "array", minItems: 2, maxItems: 2,
-        items: { type: "integer", minimum: -1000000, maximum: 1000000 },
-      },
-      items: {
-        type: "array", minItems: 1, maxItems: 10000,
-        items: tool.inputSchema.properties.text,
-      },
+export const definition = define("batch_score",
+  "Score each text independently on an inclusive integer scale [min, max] with 2 to 100 values. Higher means a stronger match. Describe the rubric in question. Returns scores in input order.",
+  object({
+    question, items: texts(10000),
+    scale: {
+      type: "array", minItems: 2, maxItems: 2,
+      items: { type: "integer", minimum: -1000000, maximum: 1000000 },
     },
-  },
-  outputSchema: {
-    type: "object", additionalProperties: false, required: ["scores"],
-    properties: { scores: { type: "array", items: { type: "integer" } } },
-  },
-};
+  }), "scores", { type: "integer" });
 
-function scoreItems({ question, scale, items, ...extra }) {
-  if (Object.keys(extra).length) throw Error("only question, scale and items are allowed");
+export function prepare(args) {
+  fields(args, ["question", "items", "scale"]);
+  const { question, scale, items } = args;
   if (!Array.isArray(scale) || scale.length !== 2 ||
-      !scale.every(n => Number.isInteger(n) && Math.abs(n) <= 1000000))
+      !Array.from(scale).every(n => Number.isInteger(n) && Math.abs(n) <= 1000000))
     throw Error("scale requires two integers between -1000000 and 1000000");
   const [low, high] = scale;
   if (high <= low || high - low >= 100)
     throw Error("scale must span 2 to 100 ascending values");
-  if (!Array.isArray(items) || !items.length || items.length > 10000)
-    throw Error("expected 1 to 10000 texts");
+  checkTexts(items, 10000);
   const choices = Array.from({ length: high - low + 1 }, (_, i) => String(low + i));
   validate({ question, choices, text: "" });
   const prompt = "Score from " + low + " (lowest) to " + high + " (highest). " + question;
-  return items.map(text => {
-    validate({ question: "Score", text });
-    return { question: prompt, choices, text };
-  });
-}
-
-export function prepare(args) {
-  return { key: "scores", items: scoreItems(args), finish: labels => labels.map(Number) };
+  return {
+    key: "scores",
+    replyBound: { count: items.length, largest: -1000000 },
+    items: items.map(text => ({ question: prompt, choices, text })),
+    finish: labels => labels.map(Number),
+  };
 }

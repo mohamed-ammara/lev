@@ -12,21 +12,30 @@ export function prepare(args) {
   const { items, question = "Do these texts express the same meaning, including all material details?" } = args;
   if (items.length < 2) throw Error("Expected 2 to 100 texts");
   validate({ question, text: "" });
-  const pairs = [];
-  const choices = ["same", "different"];
+  // Each encoded string appears in n-1 pairs. Budget the expansion before
+  // constructing any pair strings or reserving space in the MCP queue.
+  const encoded = items.map(text => JSON.stringify(text));
+  const sizes = encoded.map(text => Buffer.byteLength(text));
   let bytes = 0;
   for (let i = 1; i < items.length; i++) {
     for (let j = 0; j < i; j++) {
-      const text = JSON.stringify([items[j], items[i]]);
-      bytes += Buffer.byteLength(text);
-      if (bytes > 8 * 1024 * 1024 || text.length > 32768)
-        throw Error("Pair text budget exceeded. Use fewer or shorter texts.");
-      pairs.push({ text, question, choices });
+      bytes += sizes[j] + sizes[i] + 3;
+      if (bytes > 8 * 1024 * 1024 || encoded[j].length + encoded[i].length + 3 > 32768)
+        throw Error("Items " + j + " and " + i + ": Pair text budget exceeded. Use fewer or shorter texts.");
     }
   }
   return {
     key: "groups",
-    items: pairs,
+    replyBound: { count: items.length, largest: [items.length - 1] },
+    expandedBytes: bytes,
+    get items() {
+      const choices = ["same", "different"];
+      const pairs = [];
+      for (let i = 1; i < encoded.length; i++)
+        for (let j = 0; j < i; j++)
+          pairs.push({ text: "[" + encoded[j] + "," + encoded[i] + "]", question, choices });
+      return pairs;
+    },
     finish(labels) {
       const groups = [];
       for (let i = 0; i < items.length; i++) {

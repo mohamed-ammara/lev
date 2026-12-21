@@ -19,6 +19,7 @@ export function prepare(args) {
   const rubric = "Rate suitability from 1 (worst) to 100 (best). " + question;
   return {
     key: "ranking",
+    replyBound: { count: top_k, largest: { index: items.length - 1, score: 100 } },
     items: items.map(text => ({ text, question: rubric, choices })),
     finish: labels => labels.map((label, index) => ({ index, score: Number(label) }))
       .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, top_k),
