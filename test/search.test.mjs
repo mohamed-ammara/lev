@@ -27,6 +27,19 @@ test("search skips hidden roots and sensitive folders and short queries use lite
   assert.equal(missing.status, 1);
   assert.doesNotMatch(missing.stderr, /input_tokens/);
 });
+test("search reports invalid worker settings only when scoring is needed", t => {
+  const { env, write, run } = cli(t);
+  env.LUNA_MAX_WORKERS = "bogus";
+  const args = ["search", write("a.txt", "payment"), "payment"];
+  const dry = run(...args, "--dry-run");
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(JSON.parse(dry.stdout).candidates.length, 1);
+  const result = run(...args);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Set LUNA_MAX_WORKERS to an integer from 1 to 50/);
+  assert.doesNotMatch(result.stderr, /lev doctor|input_tokens/);
+});
+
 test("search shortlists locally and emits source line numbers",t=>{
   const {env,write,run,path} = cli(t);
   write("a.js","let x = 1;\n".repeat(24)+"retry a payment");
