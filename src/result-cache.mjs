@@ -82,6 +82,7 @@ export function cachedWorker(worker, root) {
     async run(items, meter, config = settings(), signal, attempt) {
       signal?.throwIfAborted();
       checkProfile(config.home);
+      if (config.bypassCache) return worker.run(items, meter, config, signal, attempt);
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });
       } catch {
