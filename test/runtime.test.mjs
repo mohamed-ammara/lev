@@ -325,8 +325,8 @@ for (const [flag, pattern] of [
     assert.equal(out[1].result.structuredContent.label, "yes");
   });
 }
-function fileFixture(t) {
-  const { env, root } = fixture(t);
+function fileFixture(t, mode) {
+  const { env, root } = fixture(t, mode);
   return (ext, data, extra = []) => {
     const input = join(root, "in." + ext), output = join(root, "out." + ext);
     writeFileSync(input, data);
@@ -338,6 +338,14 @@ function fileFixture(t) {
     return { ...r, data: existsSync(output) ? readFileSync(output, "utf8") : null };
   };
 }
+
+test("file judge detects unsupported hard links before inference", t => {
+  const result = fileFixture(t, "no-hard-links")("csv", "text\nhello");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must support hard links/);
+  assert.doesNotMatch(result.stderr, /input_tokens|private/);
+  assert.equal(result.data, null);
+});
 
 test("file judge preserves CSV quotes, newlines and UTF-8 and refuses overwrite", t => {
   const run = fileFixture(t);
@@ -368,6 +376,18 @@ test("file judge appends JSON labels and rejects malformed records privately", t
   const r = run("json", '[{"text":"ok","extra":{"a":true}}]');
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.data), [{ text: "ok", extra: { a: true }, label: "yes" }]);
+});
+
+test("file judge rejects nested numeric overflow before publishing or sending the row", t => {
+  const run = fileFixture(t);
+  const row = '{"text":"private","meta":[{"n":-1e400}]}';
+  for (const [format, data] of [["json", "[" + row + "]"], ["jsonl", row], ["jsonl", row + "\n"]]) {
+    const result = run(format, data);
+    assert.equal(result.status, 1);
+    assert.equal(result.data, null);
+    assert.match(result.stderr, /Non-finite JSON number/);
+    assert.doesNotMatch(result.stderr, /private|input_tokens/);
+  }
 });
 
 test("file judge resumes JSONL after a malformed tail without resubmitting completed chunks", t => {

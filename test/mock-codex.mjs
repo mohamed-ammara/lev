@@ -508,5 +508,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
     return child;
   };
+  if (mode === "no-hard-links") fs.promises.link = async () => {
+    throw Object.assign(Error("private filesystem details"), { code: "EPERM" });
+  };
   syncBuiltinESMExports();
 }

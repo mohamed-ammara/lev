@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, unlink, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { homedir } from "node:os";
 import { close, workerPool } from "./engine.mjs";
 import { model, publicError } from "./config.mjs";
@@ -8,6 +8,7 @@ import { version } from "./version.mjs";
 import { validate } from "./tools.mjs";
 import { adaptiveBulk } from "./work-queue.mjs";
 import { csvLine, rows } from "./file-rows.mjs";
+import { logRecord } from "./meter.mjs";
 
 function options([input, ...args]) {
   const opts = {};
@@ -64,12 +65,35 @@ async function classify(items, config, workers, checkpoint) {
   return labels;
 }
 
+// Probe both destinations before spending quota. A copy or rename fallback
+// could expose incomplete files or overwrite another writer's output.
+async function linkFile(temp, file) {
+  try {
+    await link(temp, file);
+  } catch (error) {
+    if (["EPERM", "EXDEV", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"].includes(error.code))
+      throw Error("Output and checkpoint directories must support hard links. Choose a local filesystem that supports them.");
+    throw error;
+  }
+}
+
+async function checkLinks(dir) {
+  const probe = join(dir, ".lev-" + randomUUID());
+  await writeFile(probe, "", { flag: "wx", mode: 0o600 });
+  try {
+    await linkFile(probe, probe + ".link");
+    await unlink(probe + ".link");
+  } finally {
+    await unlink(probe);
+  }
+}
+
 // Atomically expose a complete file without replacing a competing writer.
 async function publish(file, data) {
   const temp = file + "." + randomUUID();
   try {
     await writeFile(temp, data, { flag: "wx", mode: 0o600 });
-    await link(temp, file);
+    await linkFile(temp, file);
   } finally {
     await unlink(temp).catch(() => {});
   }
@@ -84,6 +108,7 @@ export async function judgeFile(args, config, limit) {
     if (e.code !== "ENOENT") throw e;
   }
   if (checkpoint) await mkdir(checkpoint, { recursive: true, mode: 0o700 });
+  for (const dir of new Set([dirname(output), checkpoint].filter(Boolean))) await checkLinks(dir);
   const workers = workerPool(limit);
   const temp = output + "." + randomUUID();
   const handle = await open(temp, "wx", 0o600);
@@ -102,7 +127,7 @@ export async function judgeFile(args, config, limit) {
     count += batch.length;
     batch = [];
     bytes = 0;
-    console.error(JSON.stringify({ rows_completed: count }));
+    logRecord({ rows_completed: count });
   }
   try {
     if (array) await handle.writeFile("[\n");
@@ -129,7 +154,7 @@ export async function judgeFile(args, config, limit) {
     if (!count) throw Error("No data rows");
     if (array) await handle.writeFile("]\n");
     await handle.close();
-    await link(temp, output);
+    await linkFile(temp, output);
     console.log(JSON.stringify({ rows: count }));
   } catch (e) {
     if (e instanceof SyntaxError || e.code === "ERR_ENCODING_INVALID_ENCODED_DATA")
