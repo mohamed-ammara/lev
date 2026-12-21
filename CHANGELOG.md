@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Enable token usage and batch failure reporting on stderr by default. Set `LUNA_METER=0` to disable both.
+
 ## 1.4.1 - 2026-12-19
 
 - Allow one replacement worker per call for a transient initialization or thread startup failure, within the original batch deadline. Lev never retries a submitted turn.

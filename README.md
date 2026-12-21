@@ -288,7 +288,7 @@ During initialization or thread creation, a worker exit, broken pipe, or reporte
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
-| `LUNA_METER` | Set to `1` for JSON lines on stderr. Usage records contain validated token counts and tier. Separate `batch_failure` records describe failed attempts, including recovered ones. Leave unset to disable. |
+| `LUNA_METER` | Defaults to `1`. Set to `0` to disable. Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. Capture stderr to retain these records. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
 Lev asks Codex to omit environment and permission messages and disables unused tool features. Codex can still include global instructions from the selected profile. These instructions can add tokens or influence labels. By default, `lev doctor` and `lev setup` warn when they detect either file.

@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 
 import {
   model,
+  meteringEnabled,
   checkProfile,
   environment,
   authenticationFailure,
@@ -151,7 +152,7 @@ function meterUsage(usage, result, meter) {
     tier,
     effort: "low",
   });
-  if (process.env.LUNA_METER === "1")
+  if (meteringEnabled)
     console.error(
       JSON.stringify({
         input_tokens: inputTokens,
