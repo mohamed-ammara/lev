@@ -117,12 +117,18 @@ async function setup(limit) {
 
 const [command, ...extra] = process.argv.slice(2);
 try {
-  if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
+  if (command !== "judge" && extra.length) throw Error("Unexpected arguments. Run lev --help.");
   switch (command) {
     case undefined:
     case "serve":
       await import("./lev.mjs");
       break;
+    case "judge": {
+      requireCleanProfile();
+      const { judgeFile } = await import("./file-judge.mjs");
+      await judgeFile(extra, settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
+      break;
+    }
     case "doctor":
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
@@ -138,6 +144,7 @@ try {
     case "-h":
       console.log(
         "lev [serve]        Start the stdio MCP server\n" +
+          "lev judge INPUT --column NAME --question TEXT --output FILE [--choices yes,no] [--checkpoint DIR]\n" +
           "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
           "lev setup          Select a profile and service tier, then print MCP configuration\n" +
           "lev --version, -v  Print the Lev version",

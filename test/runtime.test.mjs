@@ -260,6 +260,68 @@ for (const [flag, pattern] of [
     assert.equal(out[1].result.structuredContent.label, "yes");
   });
 }
+function fileFixture(t) {
+  const { env, root } = fixture(t);
+  return (ext, data, extra = []) => {
+    const input = join(root, "in." + ext), output = join(root, "out." + ext);
+    writeFileSync(input, data);
+    const r = spawnSync(process.execPath, [
+      "--import", "./test/mock-codex.mjs", "src/cli.mjs", "judge", input,
+      "--column", "text", "--question", "Relevant?", "--output", output, ...extra,
+    ], { cwd, env, encoding: "utf8", timeout: 15000 });
+    assert.ifError(r.error);
+    return { ...r, data: existsSync(output) ? readFileSync(output, "utf8") : null };
+  };
+}
+
+test("file judge preserves CSV quotes, newlines and UTF-8 and refuses overwrite", t => {
+  const run = fileFixture(t);
+  const data = '\uFEFFid,text\r\n1,"a,b""c\nd"\r\n2,été';
+  const r = run("csv", data, ["--choices", "keep,drop"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.data, 'id,text,label\r\n1,"a,b""c\nd",keep\r\n2,été,keep\r\n');
+  assert.deepEqual(JSON.parse(r.stdout), { rows: 2 });
+  const again = run("csv", data);
+  assert.equal(again.status, 1);
+  assert.equal(again.data, r.data);
+  assert.doesNotMatch(again.stderr, /input_tokens/);
+});
+
+test("file judge appends JSON labels and rejects malformed records privately", t => {
+  const run = fileFixture(t);
+  for (const [format, data] of [
+    ["json", '[{"text":"private","label":true}]'],
+    ["jsonl", '{"text": "private"'],
+    ["csv", 'text\n"private'],
+    ["json", '[{"text":22}]'],
+  ]) {
+    const r = run(format, data);
+    assert.equal(r.status, 1);
+    assert.equal(r.data, null);
+    assert.doesNotMatch(r.stderr, /private|input_tokens/);
+  }
+  const r = run("json", '[{"text":"ok","extra":{"a":true}}]');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.data), [{ text: "ok", extra: { a: true }, label: "yes" }]);
+});
+
+test("file judge resumes JSONL after a malformed tail without resubmitting completed chunks", t => {
+  const run = fileFixture(t);
+  const dir = mkdtempSync(join(tmpdir(), "lev-checkpoint-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const opts = ["--checkpoint", dir];
+  const prefix = '{"text":"sample"}\n'.repeat(500);
+  const first = run("jsonl", prefix + "{", opts);
+  assert.equal(first.status, 1);
+  assert.equal(first.data, null);
+  assert.match(first.stderr, /"rows_completed":500/);
+  const retry = run("jsonl", prefix + '{"text":"last"}', opts);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(retry.stderr.match(/"input_tokens":/g).length, 1);
+  assert.equal(retry.data.trim().split("\n").length, 501);
+  assert.match(retry.data, /"text":"last","label":"yes"/);
+});
+
 test("a single worker startup fault recovers before submitting the prompt", (t) => {
   for (const mode of ["stdin", "stdout", "stderr", "fault-exit"]) {
     const { env, run } = fixture(t, mode);

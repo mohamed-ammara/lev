@@ -43,6 +43,18 @@ Lev asks Codex to leave out environment and permission messages and disables two
 
 `lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
 
+## Classify a file from the CLI
+
+```sh
+lev judge movies.csv --column overview --question "Is the premise unusual?" --choices yes,no --output results.csv --checkpoint ./movie-progress
+```
+
+Use UTF-8 CSV with a header, JSONL objects or a JSON array of objects. Match the output extension to the input. The selected column must contain strings. Only that field goes to Codex with your question and choices. The output preserves row order and adds a `label` field. Choose an unused output name on a filesystem supporting hard links. Existing outputs and existing label columns are rejected. Choices default to yes and no. Custom labels are comma-separated.
+
+CSV and JSONL stream in chunks of up to 500 rows with a limit of 1,048,576 UTF-16 units per record. JSON arrays load in memory and are capped at 33,554,432 units. Encode large numeric IDs as strings to preserve precision. Progress and usage go to stderr. The final row count goes to stdout. A late parse error can occur after earlier rows used Codex.
+
+Optional `--checkpoint DIR` saves completed chunks in a private directory as digest-named files of label indices. Rerun the command to resume. Lev reuses matching ordered texts, question, choices, version, model, tier and profile. Use a fresh directory after changing accounts or instructions. Delete checkpoint files when finished. An abrupt termination may leave an unpublished temporary file alongside the output. File processing is available only through the CLI.
+
 ## Choosing a worker limit
 
 Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
