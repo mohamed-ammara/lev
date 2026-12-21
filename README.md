@@ -2,7 +2,7 @@
 
 # Lev
 
-Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, score, rank and group duplicate texts.
+Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, filter, score and rank texts, and group duplicates.
 
 Use it to route support tickets, filter documents, or check whether a request includes a deadline. Lev runs over stdio, has no runtime npm dependencies, and uses your existing ChatGPT login in Codex.
 
@@ -337,7 +337,7 @@ With the default limit and 1,000 short items sharing one question and choice lis
 
 The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. By default, Lev evaluates repeated texts separately. With [result caching](#result-caching) enabled, identical items in a worker batch share one result.
 
-Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking` or `groups`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
+Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking`, `groups` or `indices`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
 
