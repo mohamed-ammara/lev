@@ -4,7 +4,6 @@ import { open, mkdir, link, unlink, lstat, readFile } from "node:fs/promises";
 import { rows } from "./file-rows.mjs";
 import { classify } from "./file-judge.mjs";
 import { validate } from "./tools.mjs";
-import { planJobs } from "./work-queue.mjs";
 import { workerPool } from "./engine.mjs";
 
 export const help = "pipeline WORKFLOW.json";
@@ -82,14 +81,12 @@ export async function execute(flow,ctx,control=async()=>{}) {
     if (max_tokens && (tally.tokens>=max_tokens || tally.missing_usage))
       throw Error("Workflow token threshold reached or usage unavailable");
     const items = texts.map(text=>validate({question,text,choices}));
-    const planned = planJobs(items,workers.length);
+    tally.judged+=items.length;
     return classify(items,config,workers,checkpoint,{
-      hit:()=>{tally.checkpoint_hits+=items.length;},
+      hit:()=>{tally.checkpoint_hits+=items.length; tally.reused+=items.length;},
       onFailure:(_,details)=>{ tally.failures++; if (details.retry) tally.retries++; },
-      record:({usage,index})=>{
+      record:({usage})=>{
         tally.turns++;
-        tally.judged+=planned[index].length;
-        if (!usage) tally.reused+=planned[index].length;
         if (usage) tally.tokens+=usage.inputTokens+usage.outputTokens;
         else tally.missing_usage++;
       },
