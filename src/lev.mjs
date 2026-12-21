@@ -1,3 +1,4 @@
+import { budgetSchema, validateBudget } from "./budget.mjs";
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
@@ -5,7 +6,6 @@ import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
 
-import { budgetSchema, validateBudget } from "./budget.mjs";
 import { once } from "node:events";
 let workers;
 try {

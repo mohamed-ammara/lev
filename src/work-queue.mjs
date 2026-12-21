@@ -1,5 +1,7 @@
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
+import { limitWorkers } from "./budget.mjs";
+
 export function workerLimit(value = "standard") {
   if (typeof value === "string" && Object.hasOwn(profiles, value))
     return profiles[value];
@@ -13,8 +15,6 @@ export function workerLimit(value = "standard") {
     "Set LUNA_MAX_WORKERS to an integer from 1 to 50 or standard, fast, turbo, maximum.",
   );
 }
-
-import { limitWorkers } from "./budget.mjs";
 
 const MAX_BATCH = 500;
 
