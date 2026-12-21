@@ -8,6 +8,20 @@ export function operationResult(key, value) {
   };
 }
 
+// A shorter string can cost more after UTF-8 encoding and JSON escaping.
+export function largestReplyValue(values) {
+  let largest, max = -1;
+  for (const value of values) {
+    const encoded = JSON.stringify(value);
+    const bytes = Buffer.byteLength(encoded) + Buffer.byteLength(JSON.stringify(encoded));
+    if (bytes > max) {
+      largest = value;
+      max = bytes;
+    }
+  }
+  return largest;
+}
+
 // An operation can add metadata or change the number of results. Require a
 // worst-case array entry and count before dispatch, including both encodings.
 export function checkOperationOutput({ key, replyBound }) {
