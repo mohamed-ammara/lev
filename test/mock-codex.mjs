@@ -223,6 +223,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         }
         if (flag === "crash") process.exit(1);
         if (flag === "hang") continue;
+        if (mode === "slow-exit" && flag === "bad") setTimeout(() => {}, 5000);
         if (flag === "slow") await new Promise((r) => setTimeout(r, 350));
         const emit = (method, data) =>
           console.log(
@@ -286,7 +287,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
                         : JSON.stringify(labels),
           },
         });
-        if (mode !== "no-meter")
+        if (mode !== "no-meter" && !(mode === "mixed-meter" && flag === "unmetered"))
           emit("thread/tokenUsage/updated", {
             tokenUsage: {
               last: {
@@ -317,6 +318,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
 } else {
+  if (mode === "stall-discovery" && process.argv[1].endsWith("lev.mjs"))
+    await new Promise(() => setInterval(() => {}, 1000));
   const spawn = cp.spawn;
   // Exercise the package fallback even on machines with a standalone CLI.
   if (process.platform === "win32")
@@ -365,7 +368,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     globalThis.setTimeout = (fn, ms, ...args) =>
       original(fn, ms === 90000 ? 500 : ms, ...args);
   }
+  const workerPids = new Set();
   cp.execFile = (command, args, opts, cb) => {
+    // A slow Windows worker can outlive stdin EOF. Exercise Lev's direct
+    // child.kill() fallback without running taskkill on the test machine.
+    if (process.platform === "win32" && command.endsWith("taskkill.exe")) {
+      assert.equal(command, join(process.env.SystemRoot, "System32", "taskkill.exe"));
+      assert.deepEqual(args, ["/PID", args[1], "/T", "/F"]);
+      assert.ok(workerPids.has(args[1]));
+      if (mode === "slow-exit") appendFileSync(process.env.TRACE, "taskkill");
+      return cb(Error("simulated taskkill failure"));
+    }
     assert.equal(opts.env.OPENAI_TEST_MARKER, undefined);
     assert.equal(opts.env.T3CODE_TEST_MARKER, undefined);
     if (process.env.EXPECT_HOME)
@@ -442,6 +455,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let injected = false;
   cp.spawn = (command, args, opts) => {
+    if (command === process.execPath && args[0] === "-e" &&
+        args[1].includes("process.stdin.pipe(process.stderr)")) {
+      if (mode === "slow-relay")
+        return spawn(command, ["-e", "setTimeout(() => {" + args[1] + "}, 1250)"], opts);
+      if (mode === "missing-relay")
+        return spawn(join(process.env.HOME, "missing-relay"), args, opts);
+      return spawn(command, args, opts);
+    }
     for (const setting of [
       "include_environment_context=false",
       "include_permissions_instructions=false",
@@ -462,6 +483,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         env: { ...opts.env, NODE_OPTIONS: "" },
       },
     );
+    workerPids.add(String(child.pid));
     if (mode === "lifecycle")
       child.once("close", () => appendFileSync(process.env.TRACE, "end "));
     if (!injected && ["stdin", "stdout", "stderr"].includes(mode)) {
@@ -490,6 +512,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           : process.emit(mode),
       );
     return child;
+  };
+  if (mode === "no-hard-links") fs.promises.link = async () => {
+    throw Object.assign(Error("private filesystem details"), { code: "EPERM" });
   };
   syncBuiltinESMExports();
 }

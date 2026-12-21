@@ -71,7 +71,8 @@ class MeasurementTests(unittest.TestCase):
         self.assertIsNone(report["correct"])
         self.assertFalse(report["meteringComplete"])
         self.assertIsNone(report["input_tokens"])
-        self.assertEqual((report["expected_batches"], report["metered_batches"]), (2, 1))
+        self.assertEqual((report["expected_batches"], report["metered_batches"]), (2, 2))
+        self.assertEqual(report["failed_metered_batches"], 1)
         failure, = report["batch_failures"]
         self.assertEqual((failure["batch"], failure["worker"], failure["phase"]), (1, 1, "decode"))
         self.assertFalse(failure["retry"])
@@ -79,7 +80,9 @@ class MeasurementTests(unittest.TestCase):
     def test_missing_invalid_or_partial_records_suppress_all_totals(self):
         good = dict(input_tokens=19, cached_input_tokens=2, output_tokens=3)
         record = json.dumps(good).encode()
-        cases = [[], [b'{"input_tokens":'], [b'{"input_tokens":19}']]
+        cases = [[], [b'{"input_tokens":'], [b'{"input_tokens":19}'],
+                 [record, b'{"meter_dropped":1}'],
+                 [json.dumps(good | {"failed": True}).encode()]]
         for change in (dict(input_tokens=True), dict(cached_input_tokens=20),
                        dict(output_tokens=-1), dict(input_tokens=2**53)):
             cases.append([json.dumps(good | change).encode()])
@@ -118,9 +121,64 @@ class MeasurementTests(unittest.TestCase):
             {"id": 1, "result": {"structuredContent": {"labels": ["yes"]}}},
         ]
         output = b"".join(json.dumps(r).encode() + b"\n" for r in replies)
-        server = SimpleNamespace(pid=os.getpid(), stdin=io.BytesIO(), stdout=io.BytesIO(output))
+        server = SimpleNamespace(pid=os.getpid(), stdin=io.BytesIO(), stdout=io.BytesIO(output),
+                                 poll=lambda: None)
         workload = dict(expected=["yes"], frame='{"id":1}')
         result = measure.measure(server, workload, 0.05)
         self.assertGreaterEqual(result["samples"], 1)
         self.assertEqual(result["correct"], 1)
         self.assertTrue(result["sampling_complete"])
+
+        # Emulate EOF during shutdown while poll() still reports a live server.
+        server.stdout = io.BytesIO(b"".join(output.splitlines(keepends=True)[:2]))
+        interrupted = measure.measure(server, workload, 0.05)
+        self.assertIn("stopped", interrupted["error"])
+        self.assertFalse(interrupted["sampling_complete"])
+        self.assertIsNone(interrupted["retained_private_MiB"])
+
+    def test_live_flag_and_timeouts_are_checked_before_planning(self):
+        for args in [["--l"], ["--liv"], ["--live", "--discovery-timeout", "0"],
+                     ["--live", "--call-timeout", "nan"], ["--live", "--call-timeout", "inf"]]:
+            with self.subTest(args=args), patch.object(measure, "plan") as plan, \
+                    patch.object(sys, "argv", ["measure", "examples/questions.json", *args]), \
+                    patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as exc:
+                measure.main()
+            self.assertEqual(exc.exception.code, 2)
+            plan.assert_not_called()
+
+    def test_stalled_discovery_and_call_emit_incomplete_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fake = home / ("app/resources/codex.exe" if os.name == "nt" else "codex")
+            fake.parent.mkdir(exist_ok=True, parents=True)
+            fake.touch(mode=0o755)
+            data = home / "sample.json"
+            data.write_text(json.dumps([dict(question="private", text="hang", expected="yes")]))
+            scratch = home / "temp"
+            scratch.mkdir()
+            for stage, option, seconds in [("discovery", "--discovery-timeout", "0.5"),
+                                           ("tools/call", "--call-timeout", "1.5")]:
+                with self.subTest(stage=stage):
+                    env = dict(os.environ, USERPROFILE=tmp, HOME=tmp, CODEX_HOME="",
+                               TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch),
+                               LUNA_REQUIRE_CLEAN_PROFILE="0", LUNA_MAX_WORKERS="1",
+                               NODE_OPTIONS="--import=./test/mock-codex.mjs",
+                               FAKE_CODEX="stall-discovery" if stage == "discovery" else "ok")
+                    proc = subprocess.run([sys.executable, "-B", "benchmarks/measure.py",
+                                           str(data), "--live", option, seconds],
+                                          env=env, timeout=20, capture_output=True)
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertNotIn(b"Traceback", proc.stderr)
+                    self.assertFalse(list(scratch.glob("lev-*")))
+                    report = json.loads(proc.stdout)
+                    self.assertEqual(report["error"], f"{stage}: timed out after {seconds} seconds")
+                    self.assertIsNone(report["correct"])
+                    self.assertIsNone(report["input_tokens"])
+                    self.assertFalse(report["meteringComplete"])
+                    self.assertFalse(report["sampling_complete"])
+                    self.assertIsNone(report.get("retained_private_MiB"))
+                    if stage == "discovery":
+                        self.assertIsNone(report["seconds"])
+                    else:
+                        self.assertGreaterEqual(report["seconds"], 1.4)
+                        self.assertGreater(report["samples"], 0)
