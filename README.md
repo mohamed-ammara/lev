@@ -2,7 +2,7 @@
 
 # Lev
 
-Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, filter, search, score, rank and deduplicate texts.
+Lev is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that uses GPT-6 Luna through the Codex CLI to classify, filter, search, score, rank and deduplicate texts. You can also evaluate several criteria at once, extract typed records, compare repeated judgments, request supporting quotes and check whether edits change meaning.
 
 Use it to route support tickets, filter documents, or check whether a request includes a deadline. Lev runs over stdio, has no runtime npm dependencies, and uses your existing ChatGPT login in Codex.
 
