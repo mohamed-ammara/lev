@@ -6,19 +6,23 @@ import { checkOperationOutput } from "../src/limits.mjs";
 
 test("search skips hidden roots and sensitive folders and short queries use literal matches", t => {
   const { env, write, run, path } = cli(t);
-  for (const dir of [".hidden", "credentials"]) {
+  for (const dir of [".hidden", "credentials", "tokens"]) {
     mkdirSync(path(dir));
     write(dir + "/a.md", "AI secret");
     const r = run("search", path(dir), "AI");
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(JSON.parse(r.stdout).candidates, []);
+    assert.deepEqual(JSON.parse(r.stdout), { matches: [] });
     assert.equal(r.stderr, "");
   }
   write("a.txt", "first");
   write("b.txt", "AI");
+  write("tokens.txt", "AI secret");
+  write("tokenizer.js", "third");
   const dry = run("search", env.HOME, "ai", "--dry-run");
   assert.deepEqual(JSON.parse(dry.stdout).candidates.map(c => [c.file, c.hits]),
-    [["b.txt", 1], ["a.txt", 0]]);
+    [["b.txt", 1], ["a.txt", 0], ["tokenizer.js", 0]]);
+  assert.deepEqual(JSON.parse(run("search", path("tokens.txt"), "AI", "--dry-run").stdout),
+    { candidates: [] });
   const missing = run("search", env.HOME, "--dry-run");
   assert.equal(missing.status, 1);
   assert.doesNotMatch(missing.stderr, /input_tokens/);
