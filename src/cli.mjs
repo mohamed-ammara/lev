@@ -17,6 +17,7 @@ import {
 } from "./config.mjs";
 import { inspectAccount } from "./engine.mjs";
 import { workerLimit } from "./work-queue.mjs";
+import { commands, dispatch as dispatchCommand } from "./commands.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
@@ -116,7 +117,8 @@ async function setup(limit) {
 }
 
 const [command, ...extra] = process.argv.slice(2);
-try {
+async function main() {
+  if (await dispatchCommand(command, process.argv.slice(3))) return;
   if (command !== "judge" && extra.length) throw Error("Unexpected arguments. Run lev --help.");
   switch (command) {
     case undefined:
@@ -143,7 +145,8 @@ try {
     case "--help":
     case "-h":
       console.log(
-        "lev [serve]        Start the stdio MCP server\n" +
+        "Local commands (lev COMMAND --help): " + commands() + "\n" +
+          "lev [serve]        Start the stdio MCP server\n" +
           "lev judge INPUT --column NAME --question TEXT --output FILE [--choices yes,no] [--checkpoint DIR]\n" +
           "lev doctor         Check Codex, ChatGPT login and Luna Low availability\n" +
           "lev setup          Select a profile and service tier, then print MCP configuration\n" +
@@ -153,7 +156,8 @@ try {
     default:
       throw Error("Unknown command. Run lev --help.");
   }
-} catch (e) {
+}
+try { await main(); } catch (e) {
   console.error("Lev: " + e.message);
   process.exitCode = 1;
 }

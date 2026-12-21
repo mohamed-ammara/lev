@@ -43,6 +43,8 @@ Lev asks Codex to leave out environment and permission messages and disables two
 
 `lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
 
+See [semantic file filtering](docs/filter.md) to retain only matching rows. Run `lev --help` to list installed local commands.
+
 ## Classify a file from the CLI
 
 ```sh

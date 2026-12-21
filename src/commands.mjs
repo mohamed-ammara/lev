@@ -1,0 +1,28 @@
+import { readdirSync } from "node:fs";
+import { settings, requireCleanProfile } from "./config.mjs";
+import { workerLimit } from "./work-queue.mjs";
+import { close } from "./engine.mjs";
+
+const names = readdirSync(new URL(".", import.meta.url), { withFileTypes: true })
+  .filter(f => f.isFile() && /^command-[a-z]+[.]mjs$/.test(f.name))
+  .map(f => f.name.slice(8, -4)).sort();
+export function commands() { return names.join(", "); }
+
+export async function dispatch(name, args) {
+  if (!names.includes(name)) return false;
+  const command = await import("./command-" + name + ".mjs");
+  if (args[0] === "--help") console.log("lev " + command.help);
+  else {
+    const context = {
+      get config() { requireCleanProfile(); return settings(); },
+      get limit() { return workerLimit(process.env.LUNA_MAX_WORKERS); },
+    };
+    try {
+      const value = await command.run(args, context);
+      if (value !== undefined) console.log(JSON.stringify(value));
+    } finally {
+      close();
+    }
+  }
+  return true;
+}

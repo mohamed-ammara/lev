@@ -75,8 +75,13 @@ async function publish(file, data) {
   }
 }
 
-export async function judgeFile(args, config, limit) {
+export const filterBlock = (rows, labels) => rows.filter((_, i) => labels[i] === "yes");
+
+export async function judgeFile(args, config, limit, filter = false) {
   const { input, format, output, column, question, choices, checkpoint } = options(args);
+  if (filter && (choices.length !== 2 || choices[0] !== "yes" || choices[1] !== "no"))
+    throw Error("Filtering uses yes and no choices");
+  let matches = 0;
   try {
     await lstat(output);
     throw Error("Output already exists. Choose a new file.");
@@ -93,12 +98,14 @@ export async function judgeFile(args, config, limit) {
     if (!batch.length) return;
     const items = batch.map(({ text }) => ({ question, choices, text }));
     const labels = await classify(items, config, workers, checkpoint);
-    const block = batch.map(({ row }, i) => {
-      if (csv) return csvLine([...row, labels[i]]);
-      const line = JSON.stringify({ ...row, label: labels[i] });
-      return (array && (count || i) ? "," : "") + line + "\n";
+    const selected = filter ? filterBlock(batch, labels) : batch;
+    const block = selected.map(({ row }, i) => {
+      if (csv) return csvLine(filter ? row : [...row, labels[i]]);
+      const line = JSON.stringify(filter ? row : { ...row, label: labels[i] });
+      return (array && (matches || i) ? "," : "") + line + "\n";
     }).join("");
-    await handle.writeFile(block);
+    if (block) await handle.writeFile(block);
+    matches += selected.length;
     count += batch.length;
     batch = [];
     bytes = 0;
@@ -110,14 +117,14 @@ export async function judgeFile(args, config, limit) {
       if (csv && !header) {
         header = row;
         index = header.indexOf(column);
-        if (index < 0 || header.includes("label") || new Set(header).size !== header.length)
+        if (index < 0 || (!filter && header.includes("label")) || new Set(header).size !== header.length)
           throw Error("Check CSV headers, selected column and existing label column.");
-        await handle.writeFile(csvLine([...header, "label"]));
+        await handle.writeFile(csvLine(filter ? header : [...header, "label"]));
         continue;
       }
       if (csv ? row.length !== header.length :
           !row || typeof row !== "object" || Array.isArray(row) ||
-          !Object.hasOwn(row, column) || Object.hasOwn(row, "label"))
+          !Object.hasOwn(row, column) || (!filter && Object.hasOwn(row, "label")))
         throw Error("Invalid record or existing label at row " + (count + batch.length + 1));
       const text = row[csv ? index : column];
       validate({ question, text });
@@ -130,7 +137,7 @@ export async function judgeFile(args, config, limit) {
     if (array) await handle.writeFile("]\n");
     await handle.close();
     await link(temp, output);
-    console.log(JSON.stringify({ rows: count }));
+    console.log(JSON.stringify(filter ? { rows: count, matches } : { rows: count }));
   } catch (e) {
     if (e instanceof SyntaxError || e.code === "ERR_ENCODING_INVALID_ENCODED_DATA")
       throw Error("Invalid UTF-8 or JSON input near row " + (count + batch.length + 1));
