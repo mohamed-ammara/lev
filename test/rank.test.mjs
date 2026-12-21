@@ -1,0 +1,14 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { invoke } from "./operation-helper.mjs";
+
+import { prepare } from "../src/operation-rank.mjs";
+
+const args = { question: "Relevance?", items: ["a", "b", "c"], top_k: 2 };
+test("ranking selects the best k and breaks ties by original position", t => {
+  assert.deepEqual(prepare(args).finish(["2", "87", "87"]),
+    [{ index: 1, score: 87 }, { index: 2, score: 87 }]);
+  const r = invoke(t, "batch_rank", args);
+  assert.deepEqual(r.structuredContent.ranking, [{ index: 0, score: 1 }, { index: 1, score: 1 }]);
+  for (const top_k of [0, 4, 1.5, "2"]) assert.throws(() => prepare({ ...args, top_k }));
+});
