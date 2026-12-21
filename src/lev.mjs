@@ -4,12 +4,19 @@ import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
-import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
+import {
+  frames, MAX_FRAME, MAX_RESULT, checkOutput, checkOperationOutput, operationResult,
+} from "./limits.mjs";
+import { logRecord, finishMeter } from "./meter.mjs";
+import { statsProject } from "./stats.mjs";
 
+import { operations, operationTools } from "./operations.mjs";
 import { once } from "node:events";
 let workers;
 try {
   requireCleanProfile();
+  meteringEnabled();
+  statsProject();
   workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
 } catch (e) {
   console.error("Lev: " + e.message);
@@ -19,20 +26,18 @@ const batch = {
   ...batchTool,
   description: batchTool.description + " Worker limit: " + workers.length + ".",
 };
+const tools = [tool, batch, ...operationTools].map(entry => ({
+  ...entry,
+  inputSchema: {
+    ...entry.inputSchema,
+    properties: { ...entry.inputSchema.properties, budget: budgetSchema },
+  },
+}));
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const outputStop = new AbortController();
 // Each producer awaits its write, so at most one frame per producer can wait.
 let writing = Promise.resolve();
 function send(obj) {
-  if (obj.result?.tools) {
-    obj.result.tools = obj.result.tools.map(entry => ({
-      ...entry,
-      inputSchema: {
-        ...entry.inputSchema,
-        properties: { ...entry.inputSchema.properties, budget: budgetSchema },
-      },
-    }));
-  }
   writing = writing
     .then(async () => {
       if (stopping) return;
@@ -62,14 +67,23 @@ let queue = Promise.resolve(),
 function enqueue(id, params, bytes) {
   if (pending.size >= 32 || queuedBytes + bytes > 2 * MAX_FRAME)
     return error(id, -32000, "Lev queue full. Retry later.");
-  const many = params.name === batch.name;
-  let jobs, config;
+  const operation = operations.get(params.name);
+  const many = operation || params.name === batch.name;
+  let jobs, config, plan;
   try {
-    const items = many
+    plan = operation?.prepare(params.arguments);
+    if (plan) {
+      bytes += plan.expandedBytes ?? 0;
+      if (queuedBytes + bytes > 2 * MAX_FRAME)
+        return error(id, -32000, "Lev queue full. Retry later.");
+      checkOperationOutput(plan);
+    }
+    const items = plan?.items ?? (many
       ? validateItems(params.arguments)
-      : [validate(params.arguments)];
-    checkOutput(items);
+      : [validate(params.arguments)]);
+    if (!plan) checkOutput(items);
     jobs = planJobs(items, workers.length);
+    if (plan?.split) jobs = plan.split(items);
   } catch (e) {
     return failure(
       id,
@@ -90,6 +104,7 @@ function enqueue(id, params, bytes) {
   pending.set(id, {
     id,
     bytes,
+    plan,
     many,
     jobs,
     config,
@@ -111,23 +126,33 @@ function cancel(id) {
   else release(job);
 }
 
+async function executeCall(job, options) {
+  const execute = job.plan?.execute ?? runJobs;
+  options.signal.addEventListener("abort", close, { once: true });
+  try {
+    return await execute(job.jobs, workers, options);
+  } finally {
+    // A late cancellation during stdout drain must not discard warm workers.
+    options.signal.removeEventListener("abort", close);
+  }
+}
+
 // Map iteration preserves admission order and permits immediate removal.
 async function runQueue() {
   while (pending.size && !stopping) {
     active = pending.values().next().value;
-    const { id, many, jobs, config, progressToken, controller } = active;
+    const { id, many, config, progressToken, controller } = active;
     const { signal } = controller;
     try {
-      if (signal.aborted) return;
+      if (signal.aborted) continue;
       selectProfile(config);
-      signal.addEventListener("abort", close, { once: true });
-      const labels = await runJobs(jobs, workers, {
+      const labels = await executeCall(active, {
         config,
         signal,
         onFailure(e, details) {
-          if (!meteringEnabled) return;
+          if (!meteringEnabled()) return;
           const reason = publicError(e, config.home);
-          console.error(JSON.stringify({ batch_failure: reason, ...details }));
+          logRecord({ batch_failure: reason, ...details });
         },
         progress: identifier(progressToken)
           ? (progress, total) =>
@@ -137,8 +162,16 @@ async function runQueue() {
               })
           : undefined,
       });
-      if (!signal.aborted)
-        await send({
+      if (signal.aborted) continue;
+      if (active.plan) {
+        const { key, finish } = active.plan;
+        const result = operationResult(key, finish(labels));
+        if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT)
+          await failure(id, "Reply exceeds 2 MiB. Split the request.");
+        else await send({ id, result });
+        continue;
+      }
+      await send({
           id,
           result: {
             content: [
@@ -150,7 +183,6 @@ async function runQueue() {
     } catch (e) {
       if (!signal.aborted) await failure(id, publicError(e, config.home));
     } finally {
-      signal.removeEventListener("abort", close);
       release(active);
       active = undefined;
     }
@@ -218,9 +250,9 @@ function dispatch(frame) {
       if (phase !== "ready")
         return error(id, -32002, "Complete MCP initialization first");
       if (method === "tools/list")
-        return send({ id, result: { tools: [tool, batch] } });
+        return send({ id, result: { tools } });
       if (
-        ![tool.name, batch.name].includes(params?.name) ||
+        (![tool.name, batch.name].includes(params?.name) && !operations.has(params?.name)) ||
         !object(params.arguments)
       )
         return error(id, -32602, "Expected a known tool and arguments object");
@@ -258,4 +290,5 @@ try {
   shutdown();
 } finally {
   close();
+  finishMeter();
 }

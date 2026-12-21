@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { isolated, handshake, mockDesktop, cwd } from "./helpers.mjs";
-import { validateBudget } from "../src/budget.mjs";
+import { limitWorkers, validateBudget } from "../src/budget.mjs";
 import { runJobs } from "../src/work-queue.mjs";
 
 const item = { question: "Relevant?", text: "ok", choices: ["yes", "no"] };
@@ -49,4 +49,46 @@ test("worker cap, missing telemetry, deadlines and invalid options", async () =>
     config: { budget: { max_duration_seconds: 1 } },
   }), /Duration budget reached/);
   assert.equal(closed, true);
+});
+
+test("a deadline preserves a finished answer and the client's cancellation reason", async () => {
+  let closed = 0;
+  const client = new AbortController();
+  const cancelled = new Error("client cancelled");
+  const worker = {
+    close() { closed++; },
+    run(items, meter, config, signal) {
+      return new Promise((resolve, reject) => signal.addEventListener("abort", () => {
+        if (config.cancel) {
+          client.abort(cancelled);
+          reject(Error("worker stopped"));
+        } else {
+          meter({ inputTokens: 19, outputTokens: 3 });
+          resolve('["yes"]');
+        }
+      }));
+    },
+  };
+  const [first, second] = limitWorkers([worker, worker], { max_duration_seconds: 1 });
+  await Promise.all([
+    assert.doesNotReject(async () => {
+      assert.equal(await first.run([item], undefined, {}), '["yes"]');
+    }),
+    assert.rejects(second.run([item], undefined, { cancel: true }, client.signal),
+      error => error === cancelled),
+  ]);
+  assert.equal(closed, 2);
+  first.close();
+  assert.equal(closed, 3);
+});
+
+test("a final over-budget turn is returned and cached input is counted only once", async () => {
+  const worker = { async run(items, meter) {
+    meter({ inputTokens: 19, cachedInputTokens: 18, outputTokens: 3 });
+    return '["yes"]';
+  } };
+  const labels = await runJobs([[item], [item]], [worker], {
+    config: { budget: { max_tokens: 23 } },
+  });
+  assert.deepEqual(labels, ["yes", "yes"]);
 });
