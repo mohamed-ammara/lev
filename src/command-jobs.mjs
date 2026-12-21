@@ -15,16 +15,27 @@ function folder(id) {
   if (!valid(id)) throw Error("Invalid job ID");
   return join(root,id);
 }
+// Windows may temporarily deny replacement while another process reads status.
+// Retry only local metadata I/O. Never replay the workflow or a model turn.
+export async function metadataIO(operation) {
+  for (let attempt=0; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      if (attempt>=6 || !["EPERM","EACCES","EBUSY"].includes(error.code)) throw error;
+      await delay(10 * 2**attempt);
+    }
+  }
+}
 async function save(id,name,data) {
   const path = join(folder(id),name);
   const tmp = path+"."+randomUUID();
   try {
     await writeFile(tmp,JSON.stringify(data),{flag:"wx",mode:0o600});
-    await rename(tmp,path);
+    await metadataIO(()=>rename(tmp,path));
   } finally { await unlink(tmp).catch(()=>{}); }
 }
 async function read(id,name) {
-  try { return JSON.parse(await readFile(join(folder(id),name),"utf8")); }
+  try { return JSON.parse(await metadataIO(()=>readFile(join(folder(id),name),"utf8"))); }
   catch { throw Error("Job record unavailable"); }
 }
 function alive(pid) {
@@ -97,6 +108,8 @@ export async function work(id,generation,ctx) {
   } catch(e) {
     if (e!==cancelled) info.reason = e.message?.startsWith("Workflow token threshold")
       ? "Workflow budget reached" : "Check workflow, profile, input and output paths";
+    if (["EBUSY","EPERM","EACCES","EEXIST","ENOENT","ENOSPC"].includes(e.code))
+      info.fileError=e.code;
     await report(e===cancelled ? "cancelled" : "failed");
   }
 }

@@ -5,6 +5,22 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
+import { metadataIO } from "../src/command-jobs.mjs";
+
+test("job metadata retries sharing violations but surfaces other failures",async()=>{
+  let calls=0;
+  const result=await metadataIO(async()=>{
+    if (++calls<3) throw Object.assign(Error("sharing violation"),{code:"EPERM"});
+    return "ok";
+  });
+  assert.equal(result,"ok");
+  assert.equal(calls,3);
+  await assert.rejects(metadataIO(async()=>{
+    calls++;
+    throw Object.assign(Error("full"),{code:"ENOSPC"});
+  }), /full/);
+  assert.equal(calls,4);
+});
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
