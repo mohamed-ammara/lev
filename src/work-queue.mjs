@@ -1,3 +1,5 @@
+import { track } from "./stats.mjs";
+
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
 export function workerLimit(value = "standard") {
@@ -162,10 +164,14 @@ export async function bulk(items, workers, options = {}) {
   return runJobs(splitJobs(items, batchSize, balanced), workers, options);
 }
 
-export async function runJobs(
+export async function runJobs(jobs, workers, options = {}) {
+  return track(options, tracked => executeJobs(jobs, workers, tracked));
+}
+
+async function executeJobs(
   jobs,
   workers,
-  { rounds = false, record, config, signal, progress, onFailure } = {},
+  { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
 ) {
   const total = jobs.reduce((n, group) => n + group.length, 0);
   let completed = 0;
@@ -180,6 +186,7 @@ export async function runJobs(
       for (let number = 1; ; number++) {
         signal?.throwIfAborted();
         const attempt = { phase: "startup", deadline };
+        usage = undefined;
         try {
           raw = await workers[slot].run(
             group,
@@ -207,6 +214,10 @@ export async function runJobs(
             retry,
           });
           if (!retry) throw error;
+        } finally {
+          // A turn may have incurred usage even when its answer was rejected.
+          if (usage || raw !== undefined || ["turn", "decode"].includes(attempt.phase))
+            onUsage?.(usage);
         }
       }
       signal?.throwIfAborted();
@@ -220,6 +231,7 @@ export async function runJobs(
       completed += group.length;
       await progress?.(completed, total);
       record?.({
+        size: group.length,
         index,
         slot,
         start: began - start,

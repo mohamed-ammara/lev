@@ -290,7 +290,7 @@ def main():
         tempfile.TemporaryDirectory(prefix="lev-measure-", ignore_cleanup_errors=True) as work,
         subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="",
+            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="", LUNA_STATS="0",
                      TMPDIR=work, TEMP=work, TMP=work),
         ) as server,
     ):

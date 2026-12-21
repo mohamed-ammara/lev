@@ -26,7 +26,7 @@ export function cleanEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env))
     if (
-      /^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_CACHE_DIR|LUNA_MAX_WORKERS|LUNA_REQUIRE_CLEAN_PROFILE|LUNA_METER|NODE_OPTIONS)$/i.test(
+      /^(FAKE_CODEX|EXPECT_HOME|TRACE|LUNA_CACHE_DIR|LUNA_MAX_WORKERS|LUNA_REQUIRE_CLEAN_PROFILE|LUNA_METER|LUNA_STATS|LUNA_PROJECT|NODE_OPTIONS)$/i.test(
         key,
       )
     )

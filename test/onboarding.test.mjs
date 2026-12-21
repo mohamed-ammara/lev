@@ -139,6 +139,27 @@ test("setup preserves explicit metering and rejects invalid values before saving
   assert.equal(run("serve", handshake, { LUNA_METER: "2" }).status, 1);
 });
 
+test("usage history settings fail before startup and setup prints only explicit options", t => {
+  const { run, file } = fixture(t);
+  for (const env of [{ LUNA_STATS: "typo" }, { LUNA_STATS: "1", LUNA_PROJECT: "private name!" }]) {
+    for (const command of ["setup", "doctor", "serve"]) {
+      const result = run(command, "", env);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, env.LUNA_PROJECT ? /LUNA_PROJECT/ : /LUNA_STATS/);
+      assert.doesNotMatch(result.stderr, /private name|typo/);
+      assert.equal(result.stdout, "");
+    }
+    assert.equal(existsSync(file), false);
+  }
+  for (const env of [{ LUNA_STATS: "0" }, { LUNA_STATS: "1", LUNA_PROJECT: "work" }]) {
+    const result = run("setup", "1\ninherit\ny\n", env);
+    assert.equal(result.status, 0, result.stderr);
+    const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+    assert.deepEqual(entry.env, env);
+    assert.deepEqual(JSON.parse(readFileSync(file)), {});
+  }
+});
+
 test("setup checks the default profile, never the workspace, for empty CODEX_HOME", (t) => {
   const { root, run, file } = fixture(t);
   const dir = join(root, ".codex");

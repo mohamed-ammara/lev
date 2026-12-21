@@ -1215,6 +1215,15 @@ test("benchmark gives one worker time for all twenty waves", (t) => {
   );
 });
 
+test("history write failures warn once without dropping replies when metering is off", t => {
+  const { env, root, run } = fixture(t);
+  Object.assign(env, { LUNA_STATS: "1", LUNA_METER: "0", LUNA_PROJECT: "private-name" });
+  mkdirSync(join(root, ".lev", "usage.jsonl"), { recursive: true });
+  const { out, stderr } = run([call(1, "ok"), call(2, "ok")]);
+  assert.deepEqual(out.map(r => r.result.structuredContent.label), ["yes", "yes"]);
+  assert.equal(stderr.trim(), "Lev: could not save usage statistics.");
+});
+
 test("cache write failures warn once without exposing the directory or dropping replies", (t) => {
   const { env, root, run } = fixture(t);
   env.LUNA_CACHE_DIR = join(root, "private-name");

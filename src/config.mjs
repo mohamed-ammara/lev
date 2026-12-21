@@ -387,6 +387,8 @@ export const publicMessages = [
   cliLogin,
   desktopLogin,
   unknownFailure,
+  "Invalid LUNA_PROJECT",
+  "Set LUNA_STATS to 0 or 1.",
   "Invalid Lev settings. Check the profile and run lev setup.",
   "Codex usage limit reached. Check your plan and limits.",
   "Codex rate limit reached. Try again later.",

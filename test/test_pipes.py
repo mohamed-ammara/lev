@@ -20,6 +20,7 @@ class PipeTests(unittest.TestCase):
                         LUNA_REQUIRE_CLEAN_PROFILE="0")
         self.env.pop("LUNA_METER", None)
         self.env.pop("LUNA_CACHE_DIR", None)
+        self.env.pop("LUNA_STATS", None)
 
     def exercise(self, workers, calls, count):
         env = dict(self.env, LUNA_MAX_WORKERS=str(workers))

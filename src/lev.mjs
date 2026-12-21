@@ -7,6 +7,7 @@ import {
   frames, MAX_FRAME, MAX_RESULT, checkOutput, checkOperationOutput, operationResult,
 } from "./limits.mjs";
 import { logRecord, finishMeter } from "./meter.mjs";
+import { statsProject } from "./stats.mjs";
 
 import { operations, operationTools } from "./operations.mjs";
 import { once } from "node:events";
@@ -14,6 +15,7 @@ let workers;
 try {
   requireCleanProfile();
   meteringEnabled();
+  statsProject();
   workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
 } catch (e) {
   console.error("Lev: " + e.message);

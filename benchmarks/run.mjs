@@ -96,7 +96,7 @@ function main() {
         .join(""),
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, LUNA_METER: "1", LUNA_CACHE_DIR: "" },
+      env: { ...process.env, LUNA_METER: "1", LUNA_CACHE_DIR: "", LUNA_STATS: "0" },
     },
   );
   const seconds = (performance.now() - start) / 1000;
