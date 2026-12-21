@@ -1,29 +1,33 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
-import { join, relative, basename, extname } from "node:path";
+import { join, relative, basename, extname, resolve } from "node:path";
 import { workerPool } from "./engine.mjs";
 import { adaptiveBulk } from "./work-queue.mjs";
 import { validate } from "./tools.mjs";
 import { publicError } from "./config.mjs";
 
-export const help = "search PATH QUERY [--top N] [--candidates N] [--dry-run]";
+export const help = "search PATH QUERY [--top N] [--candidates N] [--dry-run]\n" +
+  "Use --dry-run to inspect paths and excerpts locally before sending them to Codex. " +
+  "Hidden and credential-like names are skipped, including the root. Git ignores do not apply. " +
+  "Queries without a three-character term use a literal match.";
 const extensions = new Set(".js .ts .jsx .tsx .mjs .cjs .md .txt .py .java .cs .go .rs .rb .sql .php .html .css .cpp .c .h .swift .kt .vue".split(" "));
 const skip = new Set(["node_modules","dist","build","coverage","vendor","target","__pycache__"]);
 
 async function* files(path) {
+  const name = basename(path);
+  if (name.startsWith(".") || skip.has(name.toLowerCase()) ||
+      /secret|credential|private[_-]?key|password|token(?:[.]|$)|[.]min[.]/i.test(name)) return;
   const st = await lstat(path);
   if (st.isSymbolicLink()) return;
   if (st.isDirectory()) {
-    for (const name of (await readdir(path)).sort()) {
-      if (name.startsWith(".") || skip.has(name.toLowerCase())) continue;
-      yield* files(join(path,name));
-    }
-  } else if (st.isFile() && st.size <= 1048576 && extensions.has(extname(path).toLowerCase()) &&
-      !/secret|credential|private[_-]?key|password|token[.]|[.]min[.]/i.test(basename(path)))
+    for (const child of (await readdir(path)).sort()) yield* files(join(path, child));
+  } else if (st.isFile() && st.size <= 1048576 && extensions.has(extname(path).toLowerCase()))
     yield path;
 }
 
 export async function candidates(path, query, limit) {
+  path = resolve(path);
   const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])].slice(0,32);
+  if (!words.length) words.push(query.trim().toLowerCase());
   const best = [];
   const trim = () => best.sort((a,b) => b.hits-a.hits).splice(limit);
   for await (const file of files(path)) {
@@ -44,7 +48,7 @@ export async function candidates(path, query, limit) {
 }
 
 export async function run([path,query,...args], ctx) {
-  if (!path || !query?.trim() || query.length > 2000) throw Error(help);
+  if (!path || !query?.trim() || query.startsWith("--") || query.length > 2000) throw Error(help);
   let top = 10, limit = 100, dry = false;
   while (args.length) {
     const opt = args.shift();

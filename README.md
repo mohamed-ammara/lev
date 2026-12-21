@@ -266,7 +266,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers all six [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all seven [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -314,6 +314,10 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 ### `batch_filter`
 
 [Filter up to 10,000 texts](docs/filter.md) using a condition. Lev returns matching zero-based indices in input order.
+
+### `semantic_search`
+
+[Search up to 10,000 supplied passages](docs/search.md) for a query. Lev returns ranked indices and scores. Only the CLI can search local paths. Run `lev search ./src "payment retry" --dry-run` to inspect the shortlist before sharing excerpts with Codex.
 
 ## Per-call budgets
 

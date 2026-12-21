@@ -2,6 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cli } from "./command-helper.mjs";
 import { mkdirSync } from "node:fs";
+import { checkOperationOutput } from "../src/limits.mjs";
+
+test("search skips hidden roots and sensitive folders and short queries use literal matches", t => {
+  const { env, write, run, path } = cli(t);
+  for (const dir of [".hidden", "credentials"]) {
+    mkdirSync(path(dir));
+    write(dir + "/a.md", "AI secret");
+    const r = run("search", path(dir), "AI");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).candidates, []);
+    assert.equal(r.stderr, "");
+  }
+  write("a.txt", "first");
+  write("b.txt", "AI");
+  const dry = run("search", env.HOME, "ai", "--dry-run");
+  assert.deepEqual(JSON.parse(dry.stdout).candidates.map(c => [c.file, c.hits]),
+    [["b.txt", 1], ["a.txt", 0]]);
+  const missing = run("search", env.HOME, "--dry-run");
+  assert.equal(missing.status, 1);
+  assert.doesNotMatch(missing.stderr, /input_tokens/);
+});
 test("search shortlists locally and emits source line numbers",t=>{
   const {env,write,run,path} = cli(t);
   write("a.js","let x = 1;\n".repeat(24)+"retry a payment");
@@ -25,4 +46,8 @@ test("semantic_search orders supplied passages and excludes irrelevant results",
   assert.deepEqual(invoke(t,"semantic_search",args).structuredContent.matches,
     [{index:0,score:10},{index:1,score:10}]);
   assert.throws(()=>prepare({...args,source:"untrusted"}));
+  const plan = prepare({query:"?", items:Array(10000).fill("text"), top_k:500});
+  assert.deepEqual(plan.replyBound, {count:500, largest:{index:9999,score:10}});
+  checkOperationOutput(plan);
+  assert.equal(prepare({query:"?",items:["a"]}).replyBound.count,1);
 });

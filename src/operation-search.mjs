@@ -17,6 +17,10 @@ export function prepare(args) {
   const prompt="Rate relevance from 0 (irrelevant) to 10 (exact match) for this search query: "+query;
   return {
     key:"matches",
+    replyBound: {
+      count: Math.min(args.items.length, top_k),
+      largest: { index: args.items.length - 1, score: 10 },
+    },
     items:args.items.map(text=>({text,question:prompt,choices})),
     finish:labels=>labels.map((label,index)=>({index,score:Number(label)}))
       .filter(match=>match.score>0).sort((a,b)=>b.score-a.score || a.index-b.index).slice(0,top_k),
