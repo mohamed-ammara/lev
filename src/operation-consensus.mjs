@@ -1,6 +1,7 @@
 import { define, fields, object, question, choices, texts, checkTexts } from "./operation.mjs";
 import { validate } from "./tools.mjs";
 import { freshJobs } from "./fresh-workers.mjs";
+import { largestReplyValue } from "./limits.mjs";
 
 const count = { type: "integer", minimum: 2, maximum: 9 };
 export const definition = define("batch_consensus",
@@ -27,6 +28,14 @@ export function prepare(args) {
   const task = validate({ question, choices, text: "" });
   return {
     key: "results",
+    replyBound: {
+      count: items.length,
+      largest: {
+        label: largestReplyValue([...task.choices, null]),
+        agreement: largestReplyValue(Array.from({ length: votes }, (_, i) => (i + 1) / votes)),
+        votes,
+      },
+    },
     items: items.map(text => ({ ...task, text })),
     execute(jobs, pool, options) {
       // The same question and choices preserve input order in every wave.
