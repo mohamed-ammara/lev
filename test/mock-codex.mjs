@@ -119,7 +119,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared) assert.match(params.baseInstructions, /named choice set/);
+        if (!shared && !params.baseInstructions.includes("Extract only stated facts"))
+          assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
         assert.equal(params.approvalPolicy, "never");
@@ -188,8 +189,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        const { questions, choices, items } = JSON.parse(params.input[0].text);
+        let { questions, choices, items, sources } = JSON.parse(params.input[0].text);
+        if (sources) {
+          assert.deepEqual(params.outputSchema.$defs.row.properties.salary.type, ["number", "null"]);
+          questions = Object.fromEntries(Object.keys(sources).map(k => [k, { choices: "row" }]));
+          choices = { row: [{ company: "Acme", salary: null, remote: true }] };
+        }
         assert.equal(!!items, shared);
+        if (mode === "pool-trace")
+          appendFileSync(process.env.TRACE, JSON.stringify({
+            pid: process.pid, size: Object.keys(items ?? questions).length,
+          }) + "\n");
         if (mode === "prompt-trace")
           appendFileSync(process.env.TRACE, JSON.stringify([process.pid, shared]) + "\n");
         if (mode === "grouped-tickets")
@@ -199,7 +209,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           assert.ok([250, 251].includes(Object.keys(questions).length));
           assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
         }
-        const flag = shared ? items[0] : questions.q0.text;
+        const flag = shared ? items[0] : questions.q0?.text;
         if (flag === "hold-pipes") {
           // Outlive the launcher and keep its handles open past both kill timers.
           const orphan = cp.spawn(
