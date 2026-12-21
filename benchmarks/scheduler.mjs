@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { planBatch, runJobs, splitJobs } from "../src/work-queue.mjs";
 import { workerPool, close } from "../src/engine.mjs";
-import { settings } from "../src/config.mjs";
+import { meteringEnabled, settings } from "../src/config.mjs";
+import { finishMeter } from "../src/meter.mjs";
 import { validateItems } from "../src/tools.mjs";
 
 const [workload, policy, flag, ...extra] = process.argv.slice(2);
@@ -56,6 +57,7 @@ if (!flag) {
   process.exit(0);
 }
 const records = [];
+meteringEnabled();
 const options = {
   config: { ...settings(), tier: "standard" },
   record: (r) => records.push(r),
@@ -92,4 +94,5 @@ try {
   );
 } finally {
   close();
+  finishMeter();
 }

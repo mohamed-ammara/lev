@@ -312,6 +312,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
 } else {
+  if (mode === "stall-discovery" && process.argv[1].endsWith("lev.mjs"))
+    await new Promise(() => setInterval(() => {}, 1000));
   const spawn = cp.spawn;
   // Exercise the package fallback even on machines with a standalone CLI.
   if (process.platform === "win32")
@@ -437,6 +439,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let injected = false;
   cp.spawn = (command, args, opts) => {
+    if (command === process.execPath && args[0] === "-e" &&
+        args[1] === "process.stdin.pipe(process.stderr)")
+      return spawn(command, args, opts);
     for (const setting of [
       "include_environment_context=false",
       "include_permissions_instructions=false",

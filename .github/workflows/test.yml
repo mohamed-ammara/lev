@@ -20,6 +20,9 @@ jobs:
       - run: npm run check:release
       - run: node test/check-release.mjs
       - run: npm test
+      - name: Check unread Windows stderr pipes
+        if: matrix.os == 'windows-latest'
+        run: python -B test/test_pipes.py
       - name: Test the optional measurement helper
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: |

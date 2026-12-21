@@ -17,7 +17,12 @@ import { randomUUID } from "node:crypto";
 
 export const settingsPath = join(homedir(), ".lev", "config.json");
 export const model = "gpt-6-luna";
-export const meteringEnabled = (process.env.LUNA_METER ?? "1") === "1";
+export function meteringEnabled() {
+  const value = process.env.LUNA_METER ?? "1";
+  if (value !== "0" && value !== "1")
+    throw Error("Set LUNA_METER to 0 or 1.");
+  return value === "1";
+}
 export const globalInstructions =
   "Codex profile may supply global instructions. Select a CODEX_HOME without AGENTS.md or AGENTS.override.md for Lev.";
 

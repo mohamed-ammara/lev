@@ -4,11 +4,13 @@ import { settings, publicError, requireCleanProfile, meteringEnabled } from "./c
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
 import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
+import { logRecord, finishMeter } from "./meter.mjs";
 
 import { once } from "node:events";
 let workers;
 try {
   requireCleanProfile();
+  meteringEnabled();
   workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
 } catch (e) {
   console.error("Lev: " + e.message);
@@ -115,9 +117,9 @@ async function runQueue() {
         config,
         signal,
         onFailure(e, details) {
-          if (!meteringEnabled) return;
+          if (!meteringEnabled()) return;
           const reason = publicError(e, config.home);
-          console.error(JSON.stringify({ batch_failure: reason, ...details }));
+          logRecord({ batch_failure: reason, ...details });
         },
         progress: identifier(progressToken)
           ? (progress, total) =>
@@ -243,4 +245,5 @@ try {
   shutdown();
 } finally {
   close();
+  finishMeter();
 }

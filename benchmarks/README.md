@@ -172,7 +172,11 @@ The script selects Standard, waits two seconds after discovery, samples the proc
 
 ### Diagnosing failed trials
 
-Starting with v1.4.1, capture stdout even when `measure.py` exits nonzero. A failed MCP call emits a JSON report with a sanitized `error`, elapsed `seconds`, and available sampling and batch counts. If discovery fails before the call, `seconds` is null. Failed trials have null `correct` and token totals and `meteringComplete: false`. Some batches may already have consumed quota. Keep failures in the trial log and exclude them from accuracy and speed calculations.
+Use the full `--live` flag. The Python script allows 30 seconds for initialization and discovery. The call deadline defaults to the larger of 360 seconds and 310 seconds per wave of batches. A wave holds up to the configured worker limit. Override these limits with `--discovery-timeout` and `--call-timeout` in seconds. A timeout stops the server and its workers.
+
+Capture stdout even when `measure.py` exits nonzero. A failed MCP call emits a JSON report with a sanitized `error`, elapsed `seconds`, and available sampling and batch counts. If discovery fails before the call, `seconds` is null. Failed trials have null `correct` and token totals and `meteringComplete: false`. Keep failures in the trial log and exclude them from accuracy and speed calculations.
+
+Starting in v1.4.3, `metered_batches` includes failed turns with valid usage. The subset `failed_metered_batches` counts those turns. A failed turn can consume quota even when Codex sends no usage record. Missing, dropped or invalid records prevent complete token totals.
 
 Each entry in `batch_failures` gives the public reason, one-based batch number and worker slot, attempt number, phase, milliseconds since the batch started and whether Lev initiated a replacement. A slot can host different processes. A recovered attempt appears here even on success. Failures outside workers can leave this list empty. The helper never copies raw Codex stderr or classification inputs into these records.
 

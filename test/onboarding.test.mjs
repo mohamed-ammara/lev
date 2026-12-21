@@ -83,6 +83,32 @@ test("doctor warns about global instructions and setup preserves the clean profi
   assert.equal(entry.env.LUNA_REQUIRE_CLEAN_PROFILE, "1");
 });
 
+test("setup preserves explicit metering and rejects invalid values before saving", (t) => {
+  const { run, file } = fixture(t);
+  for (const value of ["", "typo"]) {
+    const result = run("setup", "1\nstandard\ny\n", { LUNA_METER: value });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /LUNA_METER/);
+    assert.equal(existsSync(file), false);
+  }
+  for (const value of ["0", "1"]) {
+    const result = run("setup", "1\ninherit\ny\n", { LUNA_METER: value });
+    assert.equal(result.status, 0, result.stderr);
+    const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+    assert.deepEqual(entry.env, { LUNA_METER: value });
+    assert.deepEqual(JSON.parse(readFileSync(file)), {});
+    const check = run("serve", handshake + JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "judge", arguments: { question: "OK?", text: "test" } },
+    }) + "\n", entry.env);
+    assert.equal(check.status, 0);
+    assert.match(check.stdout, /"label":"yes"/);
+    if (value === "0") assert.equal(check.stderr, "");
+    else assert.equal(JSON.parse(check.stderr).input_tokens, 19);
+  }
+  assert.equal(run("serve", handshake, { LUNA_METER: "2" }).status, 1);
+});
+
 test("setup checks the default profile, never the workspace, for empty CODEX_HOME", (t) => {
   const { root, run, file } = fixture(t);
   const dir = join(root, ".codex");

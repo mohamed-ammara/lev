@@ -384,6 +384,25 @@ test("only the acknowledged turn's final answer counts, even across early or lat
   }
 });
 
+test("reported usage survives rejected answers exactly once without replay", (t) => {
+  for (const mode of ["ok", "early", "late", "no-meter", "partial", "excess"]) {
+    const { out, stderr } = fixture(t, mode).run([
+      call(1, "bad"), call(2, "invalid-label"), call(3, "ok"),
+    ]);
+    assert.deepEqual(out.map(r => !!r.result.isError), [true, true, false]);
+    const records = stderr.trim().split("\n").map(JSON.parse);
+    const failures = records.filter(r => r.batch_failure);
+    assert.deepEqual(failures.map(r => [r.phase, r.retry]), [["decode", false], ["decode", false]]);
+    const usage = records.filter(r => "input_tokens" in r);
+    if (["no-meter", "partial", "excess"].includes(mode)) assert.equal(usage.length, 0);
+    else {
+      assert.deepEqual(usage.map(r => r.failed), [true, true, undefined]);
+      assert.ok(usage.every(r => r.input_tokens === 19 && r.output_tokens === 3));
+    }
+    assert.doesNotMatch(stderr, /private/);
+  }
+});
+
 test("worker telemetry omits invalid values and impossible counts", (t) => {
   for (const mode of ["secret", "excess", "partial", "tier-secret"]) {
     const { env, run } = fixture(t, mode);
@@ -681,7 +700,13 @@ test("private upstream diagnostics and home paths never reach tool results", (t)
     const message = out[0].result.content[0].text;
     assert.ok(!(message + stderr).includes(root));
     assert.doesNotMatch(message + stderr, /PrivatePath|private@example/);
-    assert.equal(JSON.parse(stderr).batch_failure, message);
+    const events = stderr.trim().split("\n").map(JSON.parse);
+    assert.equal(events.at(-1).batch_failure, message);
+    if (mode === "turn-private") {
+      assert.equal(events.length, 2);
+      assert.equal(events[0].failed, true);
+      assert.equal(events[0].input_tokens, 19);
+    } else assert.equal(events.length, 1);
   }
 });
 

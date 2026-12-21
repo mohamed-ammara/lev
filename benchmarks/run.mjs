@@ -136,9 +136,11 @@ function main() {
   const keys = ["input_tokens", "cached_input_tokens", "output_tokens"];
   const total = (key) => usage.reduce((n, u) => n + u[key], 0);
   const meteringComplete =
+    !stderr.split(/\r?\n/).some((line) => line.startsWith('{"meter_dropped"')) &&
     usage.length === jobs.length &&
     usage.every(
       (u) =>
+        !u?.failed &&
         keys.every((k) => Number.isSafeInteger(u?.[k]) && u[k] >= 0) &&
         u.cached_input_tokens <= u.input_tokens,
     ) &&

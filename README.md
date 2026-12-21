@@ -23,9 +23,13 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.4.2
+## What's new in v1.4.3
 
-Lev now writes token usage and sanitized batch failures to stderr by default. MCP responses stay the same. To keep a history, capture stderr in your client. To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev.
+Lev keeps answering MCP calls even when a client stops reading stderr. Token usage and sanitized batch failures remain enabled by default. If Codex reports usage for a turn that fails or returns an invalid answer, Lev marks that usage record with `"failed": true`. A separate `batch_failure` describes the failure.
+
+To keep a complete log, continuously read stderr or redirect it to a file. For pipes, Lev starts one extra Node process on the first report. If the reader falls behind, Lev bounds the queue and reports the number of discarded records in `meter_dropped` when writing resumes. On shutdown, the helper has one second to finish. Unwritten records can be lost.
+
+To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev. Running `lev setup` with that setting now includes it in the generated client entry.
 
 ## Worker recovery in v1.4.1
 
@@ -292,7 +296,7 @@ During initialization or thread creation, a worker exit, broken pipe, or reporte
 | `CODEX_HOME` | Set an absolute directory to select a specific profile. An empty value falls back to saved preferences, then the default Codex login. |
 | `LUNA_SERVICE_TIER` | `standard` or `priority`. Falls back to the saved tier, then Codex. |
 | `LUNA_MAX_WORKERS` | Per-server limit at startup. Use 1–50 or [a preset](#choosing-a-worker-limit). Defaults to 10. |
-| `LUNA_METER` | Defaults to `1`. Set to `0` to disable. Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. Capture stderr to retain these records. |
+| `LUNA_METER` | Accepts only `1` (default) or `0` (off). Lev writes JSON lines to stderr with validated input, cached input and output token counts and service tier when available. Separate `batch_failure` records describe failed attempts, including recovered ones. |
 | `LUNA_REQUIRE_CLEAN_PROFILE` | Set to `1` to reject a profile with `AGENTS.md` or `AGENTS.override.md` at its root, or if Lev cannot check those files. Defaults to `0`. |
 
 Lev asks Codex to omit environment and permission messages and disables unused tool features. Codex can still include global instructions from the selected profile. These instructions can add tokens or influence labels. By default, `lev doctor` and `lev setup` warn when they detect either file.

@@ -7,6 +7,7 @@ import {
   checkProfile,
   diagnosticError,
   environment,
+  meteringEnabled,
   profileKey,
   profiles,
   requireCleanProfile,
@@ -20,6 +21,7 @@ import { workerLimit } from "./work-queue.mjs";
 import { version } from "./version.mjs";
 
 async function doctor(config, limit) {
+  meteringEnabled();
   checkProfile(config.home, true);
   const [command, args, source] = await codexCommand(undefined, config.home);
   try {
@@ -96,6 +98,8 @@ async function setup(limit) {
     if (!/^y(es)?$/i.test(confirm)) return console.log("No changes saved.");
     saveSettings(saved);
     const env = { CODEX_HOME: home, LUNA_SERVICE_TIER: saved.tier };
+    if (process.env.LUNA_METER !== undefined)
+      env.LUNA_METER = process.env.LUNA_METER;
     if (process.env.LUNA_REQUIRE_CLEAN_PROFILE !== undefined)
       env.LUNA_REQUIRE_CLEAN_PROFILE = process.env.LUNA_REQUIRE_CLEAN_PROFILE;
     if (process.env.LUNA_MAX_WORKERS !== undefined)
@@ -127,6 +131,7 @@ try {
       await doctor(settings(), workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
     case "setup":
+      meteringEnabled();
       requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
