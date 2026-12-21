@@ -62,6 +62,21 @@ function fixture(t, mode = "ok") {
   return { env, run, root };
 }
 
+test("batch_score returns integers and rejects invalid scales and texts", (t) => {
+  const request = (id, scale, items = ["one", "two"]) =>
+    packet(id, "tools/call", { name: "batch_score", arguments: { question: "Quality?", scale, items } });
+  const { out } = fixture(t).run([
+    request(1, [-2, 2]), request(2, [5, 5]), request(3, [10, 1]),
+    request(4, [0, 100]), request(5, [0.5, 2]), request(6, [1, 3], [null]),
+    request(7, [1, 10], []),
+  ]);
+  out.sort((a, b) => a.id - b.id);
+  assert.equal(out.length, 7);
+  assert.deepEqual(out[0].result.structuredContent, { scores: [-2, -2] });
+  assert.equal(out[0].result.content[0].text, "[-2,-2]");
+  for (const r of out.slice(1)) assert.equal(r.result.isError, true);
+});
+
 test("invalid requests and parameters return protocol errors without stack traces", (t) => {
   const { out } = fixture(t).run([
     null,
