@@ -115,18 +115,9 @@ async function setup(limit) {
   }
 }
 
-const [command, ...extra] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
+const extra = command === "stats" ? [] : args;
 try {
-  if (command === "stats") {
-    const { stats } = await import("./stats.mjs");
-    console.log(JSON.stringify(await stats(extra), null, 2));
-  } else await dispatch();
-} catch (e) {
-  console.error("Lev: " + e.message);
-  process.exitCode = 1;
-}
-
-async function dispatch() {
   if (extra.length) throw Error("Unexpected arguments. Run lev --help.");
   switch (command) {
     case undefined:
@@ -140,6 +131,11 @@ async function dispatch() {
       requireCleanProfile();
       await setup(workerLimit(process.env.LUNA_MAX_WORKERS));
       break;
+    case "stats": {
+      const { stats } = await import("./stats.mjs");
+      console.log(JSON.stringify(await stats(args), null, 2));
+      break;
+    }
     case "--version":
     case "-v":
       console.log(version);
@@ -157,4 +153,7 @@ async function dispatch() {
     default:
       throw Error("Unknown command. Run lev --help.");
   }
+} catch (e) {
+  console.error("Lev: " + e.message);
+  process.exitCode = 1;
 }
