@@ -278,7 +278,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers all seven [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all twelve [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -331,6 +331,26 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 [Search up to 10,000 supplied passages](docs/search.md) for a query. Lev returns ranked indices and scores. Only the CLI can search local paths. Run `lev search ./src "payment retry" --dry-run` to inspect the shortlist before sharing excerpts with Codex.
 
+### `batch_evaluate`
+
+[Apply 2–20 named criteria](docs/evaluate.md) to each text. Each entry in `evaluations` maps criterion keys to labels. Each text and criterion pair counts toward the 10,000-judgment limit.
+
+### `batch_extract`
+
+[Extract flat records](docs/extract.md) with string, number, boolean and nullable fields. Supply up to 16 fields and 250 values across all `records`. Lev validates the field names and types. Check the facts against the source.
+
+### `batch_consensus`
+
+[Repeat a judgment](docs/consensus.md) in 2–9 independent turns per batch. Each entry in `results` reports the winning label, vote count and agreement. Ties return a null label. Votes share one call budget and consume usage on every turn.
+
+### `batch_verify`
+
+[Request a supporting quote](docs/verify.md) for each of up to 100 texts. The `verdicts` array includes the first exact match and its UTF-16 offsets. A missing or invented quote produces an abstention. Review whether the quote supports the label.
+
+### `semantic_diff`
+
+[Compare two collections](docs/diff.md) of up to 2,000 records each by stable ID. The `changes` array includes additions, removals and exact matches found locally. Only edited text pairs go to the model for comparison.
+
 ## Per-call budgets
 
 An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
@@ -345,11 +365,11 @@ With the default limit and 1,000 short items sharing one question and choice lis
 
 The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. By default, Lev evaluates repeated texts separately. With [result caching](#result-caching) enabled, identical items in a worker batch share one result.
 
-Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under `label`, `labels`, `scores`, `ranking`, `groups`, `indices` or `matches`. Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
+Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under the key described in [Tools](#tools). Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
 Batch validation errors use zero-based item and choice indices. For example, `Item 347: choices must be unique` means the 348th item has duplicate labels. Lev checks item fields in order before checking encoded size budgets. A field error can therefore appear before a size error in an earlier item. Error messages omit submitted keys and values.
 
-Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls with a combined budget of 16 MiB for request frames and expanded deduplication pair text. It rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
+Lev rejects invalid UTF-8 and unpaired Unicode surrogates in classification inputs. It pauses input while the client drains a full output stream. Cancelling a queued request immediately releases its ID, slot and byte reservation. Each input line may contain up to 8 MiB. Lev accepts up to 32 outstanding calls with a combined budget of 16 MiB for request frames and expanded pairs in deduplication and semantic diff. It rejects calls whose worst-case encoded reply exceeds a 2 MiB budget. Split oversized calls and retry busy responses after earlier work finishes. Progress tokens and request IDs may be integers or strings up to 256 UTF-16 units.
 
 Closing stdin drains accepted calls for piped clients. Send cancellation before disconnecting to stop work, or terminate Lev with SIGINT or SIGTERM. Lev waits up to two seconds for a retiring worker to release its pipes. Detached descendants can outlive the launcher. An abrupt process kill bypasses cleanup.
 
@@ -381,6 +401,8 @@ Lev uses the experimental Codex app-server interface. It reads the bundled model
 `lev doctor`, `lev setup` and the server check the cache path and usage history settings before starting work. Setup includes explicit cache and history settings in the generated MCP entry. It includes the project name when history is enabled. These settings stay out of `~/.lev/config.json`.
 
 ## Result caching
+
+`batch_extract`, `batch_verify` and `batch_consensus` bypass the local result cache, including duplicate removal. They reuse the same worker pool as other tools.
 
 Fully cached batches count as completed work with zero tokens in usage history and per-call budgets. For partial hits, Lev counts only the turn for the remaining items. If Codex omits usage for that turn, a token budget prevents the next batch from starting.
 
