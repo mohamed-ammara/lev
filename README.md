@@ -63,8 +63,6 @@ Lev asks Codex to leave out environment and permission messages and disables two
 
 `lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
 
-See [semantic file filtering](docs/filter.md) to retain only matching rows. Run `lev --help` to list installed local commands.
-
 ## Classify a file from the CLI
 
 ```sh
@@ -76,6 +74,8 @@ Use UTF-8 CSV with a header, JSONL objects or a JSON array of objects. Match the
 CSV and JSONL flush after 500 rows or 4 MiB of serialized row data, whichever comes first. Each record is limited to 1,048,576 UTF-16 units. JSON arrays load in memory and are capped at 33,554,432 units. Lev rejects non-finite JSON numbers, including in nested fields. Encode large numeric IDs as strings to preserve precision. Progress and usage go to stderr. The final row count goes to stdout. A late parse error can occur after earlier rows used Codex.
 
 Optional `--checkpoint DIR` saves completed chunks in a private directory as digest-named files of label indices. Rerun the command to resume. Lev reuses matching ordered texts, question, choices, version, model, tier and profile. Use a fresh directory after changing accounts or instructions. Delete checkpoint files when finished. Lev checks both output and checkpoint directories for hard-link support before inference so it can publish complete files without replacing existing ones. Choose a different directory on filesystems such as exFAT. An abrupt termination may leave an unpublished temporary file alongside the output. File processing is available only through the CLI.
+
+See [semantic file filtering](docs/filter.md) to retain only matching rows. Run `lev --help` to list installed local commands.
 
 ## Choosing a worker limit
 
@@ -266,7 +266,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers all five [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all six [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -310,6 +310,10 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 ### `batch_dedupe`
 
 [Group 2–100 short texts](docs/dedupe.md) by meaning. Each entry in `groups` lists the original zero-based indices, including groups of one. Lev compares every pair, so 100 texts require **4,950 judgments**. Progress counts pairs. Review the groups before removing anything.
+
+### `batch_filter`
+
+[Filter up to 10,000 texts](docs/filter.md) using a condition. Lev returns matching zero-based indices in input order.
 
 ## Per-call budgets
 

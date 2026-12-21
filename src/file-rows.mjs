@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { validate } from "./tools.mjs";
 
 const maxRow = 1024 * 1024;
 
@@ -93,4 +94,42 @@ export async function* rows(path, format) {
     if (!Array.isArray(data)) throw Error("Expected a JSON array");
     yield* data;
   } else if (buffer.trim()) yield parseJSON(buffer);
+}
+
+// Use complete serialized rows for file chunking, before cache lookups or
+// model batch planning. Only the selected text is sent for classification.
+export async function* fileBatches({ input, format, column, question }, { filter = false, onHeader } = {}) {
+  let header, key = column, count = 0, batch = [], bytes = 0;
+  try {
+    for await (const row of rows(input, format)) {
+      if (format === ".csv" && !header) {
+        header = row;
+        key = header.indexOf(column);
+        if (key < 0 || (!filter && header.includes("label")) || new Set(header).size !== header.length)
+          throw Error("Check CSV headers, selected column and existing label column.");
+        await onHeader?.(header);
+        continue;
+      }
+      if (header ? row.length !== header.length :
+          !row || typeof row !== "object" || Array.isArray(row) ||
+          !Object.hasOwn(row, key) || (!filter && Object.hasOwn(row, "label")))
+        throw Error("Invalid record or existing label at row " + (count + 1));
+      const text = row[key];
+      validate({ question, text });
+      bytes += Buffer.byteLength(JSON.stringify(row));
+      batch.push({ row, text });
+      count++;
+      if (batch.length >= 500 || bytes >= 4 * 1024 * 1024) {
+        yield batch;
+        batch = [];
+        bytes = 0;
+      }
+    }
+  } catch (e) {
+    if (e instanceof SyntaxError || e.code === "ERR_ENCODING_INVALID_ENCODED_DATA")
+      throw Error("Invalid UTF-8 or JSON input near row " + (count + 1));
+    throw e;
+  }
+  if (!count) throw Error("No data rows");
+  if (batch.length) yield batch;
 }
