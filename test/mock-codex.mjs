@@ -119,7 +119,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared && !/Extract only stated facts|supporting quote verbatim/.test(params.baseInstructions))
+        if (!shared && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes/.test(params.baseInstructions))
           assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
@@ -193,7 +193,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         if (sources) {
           const fields = params.outputSchema.$defs.row.properties;
           let row;
-          if (task) {
+          if (task && fields.topic0) {
+            row = Object.fromEntries(Object.keys(fields).map(key => [key, null]));
+            if (mode !== "no-themes") row.topic0 = mode === "long-theme" ? "Z".repeat(80) : "Billing";
+          } else if (task) {
             assert.deepEqual(fields.evidence.type, ["string", "null"]);
             row = { label: task.choices[0], evidence: "Monday" };
           } else {

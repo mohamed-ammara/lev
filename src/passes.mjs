@@ -1,37 +1,34 @@
-import { freshJobs } from "./fresh-workers.mjs";
-import { planJobs } from "./work-queue.mjs";
+import { limitWorkers } from "./budget.mjs";
+import { track } from "./stats.mjs";
+import { executeJobs, planJobs } from "./work-queue.mjs";
 
-// Carry a single call's remaining time and token threshold across model passes.
-export function passes(pool, options) {
-  const begin = performance.now();
-  const budget = options.config.budget;
-  let spent = 0, unknown = false;
-  return async (rows, split) => {
-    options.signal.throwIfAborted();
-    const remaining = { ...budget };
-    if (budget?.max_duration_seconds) {
-      remaining.max_duration_seconds -= (performance.now() - begin) / 1000;
-      if (remaining.max_duration_seconds <= 0) throw Error("Duration budget reached");
-    }
-    if (budget?.max_tokens) {
-      if (unknown) throw Error("Cannot continue without token usage");
-      remaining.max_tokens -= spent;
-      if (remaining.max_tokens <= 0) throw Error("Token budget reached");
-    }
-    const jobs = split ? split(rows) : planJobs(rows, pool.length);
-    const start = performance.now();
-    let tokens = 0, measured = true;
-    const labels = await freshJobs(jobs, pool, {
-      ...options, progress: undefined,
-      config: budget ? { ...options.config, budget: remaining } : options.config,
-      record(result) {
-        if (result.usage) tokens += result.usage.inputTokens + result.usage.outputTokens;
-        else measured = false;
-        options.record?.(result);
-      },
+// The first pass was planned at admission. Later passes depend on its answers.
+// Keep one deadline, token counter, recovery allowance and history entry.
+export function passes(operation) {
+  return (initial, pool, options) => track(options, async tracked => {
+    const { budget, ...settings } = tracked.config;
+    const config = { ...settings, bypassCache: true };
+    const workers = budget ? limitWorkers(pool, budget) : pool;
+    const call = { retryAvailable: true };
+    let completed = 0;
+    return operation(async rows => {
+      tracked.signal?.throwIfAborted();
+      const jobs = initial ?? planJobs(rows, pool.length);
+      initial = undefined;
+      const start = performance.now();
+      let tokens = 0, measured = true;
+      const labels = await executeJobs(jobs, workers, {
+        ...tracked, config,
+        // The final number of judgments is unknown until the last pass.
+        progress: n => tracked.progress?.(completed + n),
+        onUsage(usage) {
+          if (usage) tokens += usage.inputTokens + usage.outputTokens;
+          else measured = false;
+          tracked.onUsage?.(usage);
+        },
+      }, call);
+      completed += labels.length;
+      return { labels, tokens: measured ? tokens : null, elapsed_ms: Math.round(performance.now() - start) };
     });
-    spent += tokens;
-    unknown ||= !measured;
-    return { labels, tokens: measured ? tokens : null, elapsed_ms: Math.round(performance.now() - start) };
-  };
+  });
 }

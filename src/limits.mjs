@@ -1,6 +1,14 @@
 export const MAX_FRAME = 8 * 1024 * 1024;
 export const MAX_RESULT = 2 * 1024 * 1024 - 4096;
 
+// A generated prompt or set of choices can push a previously valid row over
+// the limit. Only expose the known split and index, never the model output.
+export class EncodedInputError extends Error {
+  constructor(index, split = "Item") {
+    super(split + " " + index + " exceeds the encoded text or choice budget");
+  }
+}
+
 export function operationResult(key, value) {
   return {
     content: [{ type: "text", text: JSON.stringify(value) }],
