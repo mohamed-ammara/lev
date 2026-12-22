@@ -33,7 +33,7 @@ function options([input, ...args]) {
 }
 
 // Each completed chunk is reusable only for the same ordered model inputs.
-async function classify(items, config, workers, checkpoint) {
+export async function classify(items, config, workers, checkpoint, hooks = {}) {
   // Local input errors should reach the caller before checking persisted
   // results. Only worker errors need Codex diagnostic filtering.
   const jobs = planJobs(items, workers.length);
@@ -50,6 +50,7 @@ async function classify(items, config, workers, checkpoint) {
       const indices = JSON.parse(await readFile(file, "utf8"));
       if (Array.isArray(indices) && indices.length === items.length &&
           indices.every(i => Number.isInteger(i) && i >= 0 && i < choices.length))
+        hooks.hit?.();
         return indices.map(i => choices[i]);
       throw Error();
     } catch (e) {
@@ -58,7 +59,7 @@ async function classify(items, config, workers, checkpoint) {
   }
   let labels;
   try {
-    labels = await runJobs(jobs, workers, { config });
+    labels = await runJobs(jobs, workers, { config, onUsage: hooks.onUsage, onFailure: hooks.onFailure });
   } catch (e) {
     throw Error(publicError(e, config.home));
   }
@@ -71,7 +72,7 @@ async function classify(items, config, workers, checkpoint) {
 
 // Probe both destinations before spending quota. A copy or rename fallback
 // could expose incomplete files or overwrite another writer's output.
-async function linkFile(temp, file) {
+export async function linkFile(temp, file) {
   try {
     await link(temp, file);
   } catch (error) {
@@ -81,7 +82,7 @@ async function linkFile(temp, file) {
   }
 }
 
-async function checkLinks(dir) {
+export async function checkLinks(dir) {
   const probe = join(dir, ".lev-" + randomUUID());
   await writeFile(probe, "", { flag: "wx", mode: 0o600 });
   try {
