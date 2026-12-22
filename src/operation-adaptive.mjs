@@ -1,10 +1,11 @@
 import { fields, define, object, texts, question, choices, checkTexts } from "./operation.mjs";
 import { validate } from "./tools.mjs";
 import { passes } from "./passes.mjs";
+import { largestReplyValue } from "./limits.mjs";
 
 export const definition = define("batch_adaptive",
   "Classify once, then run two independent reviews only for ambiguous items. Review disagreement produces null.",
-  object({question, choices, items:texts(3000)}, ["question","items"]), "results",
+  object({question, choices: { ...choices, maxItems: 99 }, items:texts(3000)}, ["question","items"]), "results",
   object({label:{type:["string","null"]}, escalated:{type:"boolean"}, judgments:{type:"integer"}}));
 
 export function prepare(args) {
@@ -14,11 +15,16 @@ export function prepare(args) {
   const unsure = "__review__";
   if (choices.includes(unsure) || choices.length > 99) throw Error("Reserve one choice for __review__");
   const first = [...choices, unsure];
-  const rows = args.items.map(text => ({ text, choices:first,
-    question:"If ambiguous or uncertain, choose __review__. Otherwise answer: " + question }));
+  // The first pass has both the longest prefix and the extra review choice.
+  const prompt = "If ambiguous or uncertain, choose __review__. Otherwise answer: " + question;
+  const rows = args.items.map(text => ({ text, choices: first, question: prompt }));
   return {
     items:rows, key:"results", finish:results => results,
-    execute: (_, pool, opts) => resolve(rows, question, choices, passes(pool,opts)),
+    replyBound: {
+      count: rows.length,
+      largest: { label: largestReplyValue([...choices, null]), escalated: false, judgments: 1 },
+    },
+    execute: passes(run => resolve(rows, question, choices, run)),
   };
 }
 

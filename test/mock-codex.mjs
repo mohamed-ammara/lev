@@ -189,7 +189,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        let { questions, choices, items, sources, task } = JSON.parse(params.input[0].text);
+        let { questions, choices, items, sources, task, question } = JSON.parse(params.input[0].text);
         if (sources) {
           const fields = params.outputSchema.$defs.row.properties;
           let row;
@@ -285,6 +285,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             k, shared ? choices[0] : choices[q.choices][0],
           ]),
         );
+        if (mode === "pool-trace" && !sources) {
+          for (const [key, row] of Object.entries(items ?? questions)) {
+            const text = shared ? row : row.text;
+            const options = shared ? choices : choices[row.choices];
+            const prompt = shared ? question : row.question;
+            if (text === "uncertain" && options.includes("__review__")) labels[key] = "__review__";
+            if (text === "uncertain" && prompt.startsWith("Check for counterexamples.")) labels[key] = options[1];
+          }
+        }
         emit("item/completed", {
           item: {
             type: "agentMessage",
