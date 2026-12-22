@@ -1,15 +1,22 @@
+import { budgetSchema, validateBudget } from "./budget.mjs";
 import { planJobs, runJobs, workerLimit } from "./work-queue.mjs";
 import { close, workerPool, selectProfile } from "./engine.mjs";
 import { settings, publicError, requireCleanProfile, meteringEnabled } from "./config.mjs";
 import { version } from "./version.mjs";
 import { tool, batch as batchTool, validate, validateItems } from "./tools.mjs";
-import { frames, MAX_FRAME, checkOutput } from "./limits.mjs";
+import {
+  frames, MAX_FRAME, MAX_RESULT, checkOutput, checkOperationOutput, operationResult,
+} from "./limits.mjs";
+import { logRecord, finishMeter } from "./meter.mjs";
+import { statsProject } from "./stats.mjs";
 
 import { operations, operationTools } from "./operations.mjs";
 import { once } from "node:events";
 let workers;
 try {
   requireCleanProfile();
+  meteringEnabled();
+  statsProject();
   workers = workerPool(workerLimit(process.env.LUNA_MAX_WORKERS));
 } catch (e) {
   console.error("Lev: " + e.message);
@@ -19,6 +26,13 @@ const batch = {
   ...batchTool,
   description: batchTool.description + " Worker limit: " + workers.length + ".",
 };
+const tools = [tool, batch, ...operationTools].map(entry => ({
+  ...entry,
+  inputSchema: {
+    ...entry.inputSchema,
+    properties: { ...entry.inputSchema.properties, budget: budgetSchema },
+  },
+}));
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const outputStop = new AbortController();
 // Each producer awaits its write, so at most one frame per producer can wait.
@@ -58,12 +72,17 @@ function enqueue(id, params, bytes) {
   let jobs, config, plan;
   try {
     plan = operation?.prepare(params.arguments);
+    if (plan) {
+      bytes += plan.expandedBytes ?? 0;
+      if (queuedBytes + bytes > 2 * MAX_FRAME)
+        return error(id, -32000, "Lev queue full. Retry later.");
+      checkOperationOutput(plan);
+    }
     const items = plan?.items ?? (many
       ? validateItems(params.arguments)
       : [validate(params.arguments)]);
-    checkOutput(items);
-    jobs = planJobs(items, workers.length);
-    if (plan?.split) jobs = plan.split(items);
+    if (!plan) checkOutput(items);
+    jobs = plan?.split ? plan.split(items) : planJobs(items, workers.length);
   } catch (e) {
     return failure(
       id,
@@ -73,7 +92,7 @@ function enqueue(id, params, bytes) {
     );
   }
   try {
-    config = settings();
+    config = { ...settings(), budget: params.budget };
   } catch {
     return failure(
       id,
@@ -106,24 +125,33 @@ function cancel(id) {
   else release(job);
 }
 
+async function executeCall(job, options) {
+  const execute = job.plan?.execute ?? runJobs;
+  options.signal.addEventListener("abort", close, { once: true });
+  try {
+    return await execute(job.jobs, workers, options);
+  } finally {
+    // A late cancellation during stdout drain must not discard warm workers.
+    options.signal.removeEventListener("abort", close);
+  }
+}
+
 // Map iteration preserves admission order and permits immediate removal.
 async function runQueue() {
   while (pending.size && !stopping) {
     active = pending.values().next().value;
-    const { id, many, jobs, config, progressToken, controller } = active;
+    const { id, many, config, progressToken, controller } = active;
     const { signal } = controller;
     try {
-      if (signal.aborted) return;
+      if (signal.aborted) continue;
       selectProfile(config);
-      signal.addEventListener("abort", close, { once: true });
-      const execute = active.plan?.execute ?? runJobs;
-      const labels = await execute(jobs, workers, {
+      const labels = await executeCall(active, {
         config,
         signal,
         onFailure(e, details) {
-          if (!meteringEnabled) return;
+          if (!meteringEnabled()) return;
           const reason = publicError(e, config.home);
-          console.error(JSON.stringify({ batch_failure: reason, ...details }));
+          logRecord({ batch_failure: reason, ...details });
         },
         progress: identifier(progressToken)
           ? (progress, total) =>
@@ -136,12 +164,8 @@ async function runQueue() {
       if (signal.aborted) continue;
       if (active.plan) {
         const { key, finish } = active.plan;
-        const value = finish(labels);
-        const result = {
-          content: [{ type: "text", text: JSON.stringify(value) }],
-          structuredContent: { [key]: value },
-        };
-        if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024 - 4096)
+        const result = operationResult(key, finish(labels));
+        if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT)
           await failure(id, "Reply exceeds 2 MiB. Split the request.");
         else await send({ id, result });
         continue;
@@ -158,7 +182,6 @@ async function runQueue() {
     } catch (e) {
       if (!signal.aborted) await failure(id, publicError(e, config.home));
     } finally {
-      signal.removeEventListener("abort", close);
       release(active);
       active = undefined;
     }
@@ -226,13 +249,18 @@ function dispatch(frame) {
       if (phase !== "ready")
         return error(id, -32002, "Complete MCP initialization first");
       if (method === "tools/list")
-        return send({ id, result: { tools: [tool, batch, ...operationTools] } });
+        return send({ id, result: { tools } });
       if (
         (![tool.name, batch.name].includes(params?.name) && !operations.has(params?.name)) ||
         !object(params.arguments)
       )
         return error(id, -32602, "Expected a known tool and arguments object");
-      return enqueue(id, params, frame.length);
+      try {
+        const { budget, ...args } = params.arguments;
+        return enqueue(id, { ...params, arguments: args, budget: validateBudget(budget) }, frame.length);
+      } catch (e) {
+        return failure(id, e.message);
+      }
     default:
       return error(id, -32601, "Unknown method");
   }
@@ -261,4 +289,5 @@ try {
   shutdown();
 } finally {
   close();
+  finishMeter();
 }
