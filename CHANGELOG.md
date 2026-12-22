@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 - 2026-12-22
+
+- Run up to 12 filtering, deduplication, evaluation and ranking stages with `lev pipeline flow.json`. Checkpoints let you reuse completed judgments after an interruption. Ranking writes candidate rows to a private temporary file and preserves input order for ties. (#21)
+- Submit a pipeline with `lev jobs submit flow.json`, then check its status, pause, resume or cancel it. Already dispatched batches can finish and consume tokens. Each relaunched attempt gets a fresh token budget. (#22)
+- Run `lev dashboard` to view job progress, throughput and token usage on a read-only local page. An asterisk marks incomplete totals, including after cancellation of an interrupted job. (#23)
+
 ## 1.9.0 - 2026-12-22
 
 - Discover themes in a sample and group up to 10,000 texts by their original indices with `batch_discover`. (#16)

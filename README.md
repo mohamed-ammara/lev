@@ -23,7 +23,15 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.9.0
+## What's new in v1.10.0
+
+Three new CLI commands let you run and monitor file workflows. The [15 MCP tools](#tools) are unchanged.
+
+- Run `lev pipeline flow.json` to filter, deduplicate, evaluate and rank rows. Start with the [example workflow](docs/pipeline.md) and enable checkpoints to reuse completed judgments.
+- Run `lev jobs submit flow.json` to process the same file in the background. Use the returned ID to [check progress, pause, resume or cancel](docs/jobs.md). Batches already running can still consume tokens.
+- Run `lev dashboard` and open the private URL it prints. The [read-only dashboard](docs/dashboard.md) shows job status and token usage. An asterisk marks incomplete totals.
+
+## Discovery, adaptive classification and prompt optimization in v1.9.0
 
 Restart Lev and refresh your client's tool list to see all 15 tools. Three new tools help you build and refine a classification task.
 
