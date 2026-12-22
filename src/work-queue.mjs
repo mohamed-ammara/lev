@@ -134,11 +134,18 @@ export async function schedule(jobs, execute, rounds = false, count = 4) {
   if (!Number.isInteger(count) || count < 1)
     throw Error("Invalid worker count");
   const results = new Array(jobs.length);
+  // Larger choice sets tend to take longer. Give them the first worker
+  // slots when all homogeneous groups can run concurrently. Preserve the
+  // original batch indices for results, progress accounting and diagnostics.
+  const order = jobs.positions && jobs.length <= count
+    ? jobs.map((_, i) => i).sort((a, b) => jobs[b][0].choices.length - jobs[a][0].choices.length)
+    : undefined;
   let next = 0;
   let failure;
   async function consume(slot, limit) {
     while (!failure && next < limit) {
-      const index = next++;
+      const position = next++;
+      const index = order ? order[position] : position;
       try {
         results[index] = await execute(jobs[index], slot, index);
       } catch (error) {
@@ -179,7 +186,6 @@ export async function executeJobs(
   const total = jobs.reduce((n, group) => n + group.length, 0);
   if (config?.budget) workers = limitWorkers(workers, config.budget);
   let completed = 0;
-  // Limit recovery to one extra worker launch across all batches in this call.
   const start = performance.now();
   const blocks = await schedule(
     jobs,

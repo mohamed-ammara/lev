@@ -394,7 +394,11 @@ function start([command, prefix], onClose, { home, tier }, override) {
     async function initialize() {
       await rpc("initialize", {
         clientInfo: { name: "lev", version },
-        capabilities: { experimentalApi: true },
+        capabilities: {
+          experimentalApi: true,
+          // Lev validates the complete message. Skip the duplicate text stream.
+          optOutNotificationMethods: ["item/agentMessage/delta"],
+        },
       });
       send({ method: "initialized" });
       const account = (await rpc("account/read", { refreshToken: false }))
@@ -584,6 +588,16 @@ export async function inspectAccount(config) {
     throw diagnosticError(e, config.home);
   }
 }
+// Windows process creation is synchronous. A whole pool resuming from the
+// shared catalog lookup can otherwise starve the first workers' RPC replies.
+// Yield between launches without waiting for any worker to finish startup.
+let launchTurn = Promise.resolve();
+function nextLaunch() {
+  const turn = launchTurn;
+  launchTurn = turn.then(() => new Promise(resolve => setImmediate(resolve)));
+  return turn;
+}
+
 export function createWorker() {
   let worker,
     previous,
@@ -610,6 +624,7 @@ export function createWorker() {
           checkProfile(config.home);
           const command = await codexCommand(signal, config.home);
           const override = await lookup(command, config.home, signal);
+          if (process.platform === "win32") await nextLaunch();
           signal?.throwIfAborted();
           if (attempt.deadline !== undefined && performance.now() >= attempt.deadline)
             throw Error("Luna timed out");

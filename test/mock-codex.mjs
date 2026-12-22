@@ -24,6 +24,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
+      if (method === "initialize") {
+        assert.equal(params.capabilities.experimentalApi, true);
+        assert.deepEqual(params.capabilities.optOutNotificationMethods, ["item/agentMessage/delta"]);
+      }
       if (id === "probe" && mode === "server-rpc") {
         assert.equal(JSON.parse(line).error.code, -32601);
         appendFileSync(process.env.TRACE, "disabled");
@@ -502,6 +506,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       assert.ok(!args.some((a) => a.startsWith("model_catalog_json=")));
     verifyCommand(command);
     if (mode === "lifecycle") appendFileSync(process.env.TRACE, "start ");
+    if (mode === "launch-turns") {
+      appendFileSync(process.env.TRACE, "start ");
+      setImmediate(() => appendFileSync(process.env.TRACE, "yield "));
+    }
     const child = spawn(
       process.execPath,
       [fileURLToPath(import.meta.url), ...args],
