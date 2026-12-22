@@ -14,6 +14,7 @@ import {
   rmSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { EncodedInputError } from "./limits.mjs";
 
 export const settingsPath = join(homedir(), ".lev", "config.json");
 export const model = "gpt-6-luna";
@@ -416,6 +417,7 @@ export const publicMessages = [
 ];
 
 export function publicError(e, home) {
+  if (e instanceof EncodedInputError) return e.message;
   const message = e?.message;
   if (typeof message === "string" && message.startsWith("ChatGPT sign-in required."))
     return process.platform === "win32" && !home ? desktopLogin : cliLogin;
