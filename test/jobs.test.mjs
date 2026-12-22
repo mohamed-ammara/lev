@@ -4,8 +4,13 @@ import { cli } from "./command-helper.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { spawn } from "node:child_process";
 import { latest, metadataIO } from "../src/command-jobs.mjs";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { promisify } from "node:util";
+import { workflow } from "../src/command-pipeline.mjs";
+import { execFile, spawn } from "node:child_process";
 
 test("journal reader skips partial records and reads a bounded tail",async t=>{
   const {write}=cli(t);
@@ -27,9 +32,6 @@ test("job metadata retries sharing violations but surfaces other failures",async
   }), /full/);
   assert.equal(calls,4);
 });
-import { once } from "node:events";
-import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
 
 test("detached job reaches a terminal state and refuses invalid IDs",async t=>{
   const {run,env,write,read,path}=cli(t);
@@ -88,4 +90,106 @@ test("a paused job observes cancellation before submitting any model work",async
   assert.equal(run("jobs","cancel",id).status,0);
   await done;
   assert.equal(JSON.parse(run("jobs","status",id).stdout).state,"cancelled");
+});
+
+function fixture(t,mode="job-gate") {
+  const f=cli(t);
+  Object.assign(f.env,{FAKE_CODEX:mode,TRACE:f.path("trace"),LUNA_MAX_WORKERS:"1",
+    NODE_OPTIONS:"--import="+pathToFileURL(resolve("test/mock-codex.mjs")).href});
+  const flow={source:"a.csv",column:"text",output:"result.jsonl",steps:[{filter:{condition:"OK?"}}]};
+  const manifest=f.write("flow.json",JSON.stringify(flow));
+  f.write("a.csv","text\n"+("x".repeat(20000)+"\n").repeat(16));
+  function command(...args) {
+    const r=f.run("jobs",...args);
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  }
+  return {...f,manifest,flow,command,turns:()=>existsSync(f.env.TRACE)?f.read("trace").trim().split("\n").length:0};
+}
+async function until(check) {
+  for (let i=0;i<400;i++) {
+    const value=await check();
+    if (value) return value;
+    await delay(25);
+  }
+  assert.fail("Timed out waiting for job transition");
+}
+function waitState(f,id,state) {
+  return until(async()=>{
+    const row=await metadataIO(()=>latest(f.path(".lev/jobs/"+id+"/state")));
+    if (row.state===state) return row;
+    assert.ok(!["failed","cancelled","completed"].includes(row.state),JSON.stringify(row));
+  });
+}
+
+for (const action of ["pause","cancel"]) test(action+" blocks queued batches inside a single stage",async t=>{
+  const f=fixture(t);
+  const {id}=f.command("submit",f.manifest);
+  await until(f.turns);
+  f.command(action,id);
+  f.write("trace.release","");
+  const state=await waitState(f,id,action==="pause"?"paused":"cancelled");
+  assert.equal(state.turns,1);
+  assert.equal(state.tokens,22);
+  assert.equal(state.written,0);
+  assert.equal(existsSync(f.path("result.jsonl")),false);
+  assert.equal(f.turns(),1);
+  if (action==="pause") {
+    f.command("resume",id);
+    const done=await waitState(f,id,"completed");
+    assert.equal(done.written,16);
+    assert.equal(f.turns(),3);
+  }
+});
+
+test("only one runner claims an interrupted launch, even with concurrent resumes",async t=>{
+  const f=fixture(t);
+  const id=randomUUID(), dir=".lev/jobs/"+id;
+  mkdirSync(f.path(dir),{recursive:true});
+  f.write(dir+"/workflow",JSON.stringify(workflow(f.flow,f.env.HOME)));
+  f.write(dir+"/state",JSON.stringify({id,state:"queued",generation:"old",updated:0})+"\n");
+  f.write(dir+"/launch",String(process.pid));
+  assert.equal(f.run("jobs","resume",id).status,1);
+  assert.equal(f.read(dir+"/launch"),String(process.pid));
+  const dead=spawn(process.execPath,["-e",""],{windowsHide:true});
+  await once(dead,"exit");
+  f.write(dir+"/launch",String(dead.pid));
+  mkdirSync(f.path(dir+"/transition"));
+  f.write(dir+"/transition/"+dead.pid+"-"+randomUUID(),"");
+  const resume=()=>promisify(execFile)(process.execPath,["src/cli.mjs","jobs","resume",id],
+    {env:f.env,windowsHide:true,timeout:15000});
+  const results=await Promise.allSettled([resume(),resume()]);
+  assert.equal(results.filter(r=>r.status==="fulfilled" && JSON.parse(r.value.stdout).state==="queued").length,1);
+  await until(f.turns);
+  f.write("trace.release","");
+  await waitState(f,id,"completed");
+  assert.equal(f.turns(),3);
+  assert.equal(f.read(dir+"/state").split("\n").filter(line=>line.includes('"state":"queued"')).length,2);
+  assert.equal(existsSync(f.path(dir+"/launch")),false);
+});
+
+test("failed jobs distinguish billed, unmetered and pre-submission failures",async t=>{
+  for (const [mode,turns,tokens,missing] of [["ok",1,22,0],["no-meter",1,0,1],["provider",0,0,0]]) {
+    const f=fixture(t,mode);
+    f.write("a.csv","text\nbad\n");
+    const {id}=f.command("submit",f.manifest);
+    const row=await waitState(f,id,"failed");
+    assert.deepEqual([row.failures,row.turns,row.tokens,row.missing_usage,row.busy],[1,turns,tokens,missing,0]);
+  }
+});
+
+test("a paused pool drains both active turns and blocks later slots",async t=>{
+  const f=fixture(t);
+  f.env.LUNA_MAX_WORKERS="2";
+  const {id}=f.command("submit",f.manifest);
+  await until(()=>f.turns()===2);
+  f.command("pause",id);
+  f.write("trace.release","");
+  await waitState(f,id,"paused");
+  f.command("cancel",id);
+  const row=await waitState(f,id,"cancelled");
+  assert.equal(row.turns,2);
+  assert.equal(row.tokens,44);
+  assert.equal(row.failures,0);
+  assert.equal(f.turns(),2);
 });

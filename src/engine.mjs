@@ -1,4 +1,6 @@
+import { cachedWorker } from "./result-cache.mjs";
 import { batchFormat } from "./batch-format.mjs";
+import { logRecord } from "./meter.mjs";
 import { spawn, execFile } from "node:child_process";
 import { frames, MAX_FRAME } from "./limits.mjs";
 import { mkdtempSync, writeFileSync, rm } from "node:fs";
@@ -86,7 +88,7 @@ async function lookup([command, prefix], home, signal) {
 
 function cleanup(dir) {
   rm(dir, { recursive: true, force: true, maxRetries: 5 }, (err) => {
-    if (err) console.error("Lev could not remove a temporary workspace.");
+    if (err) logRecord("Lev could not remove a temporary workspace.");
   });
 }
 
@@ -129,7 +131,7 @@ function validId(id) {
 }
 
 // Reject ambiguous telemetry rather than logging untrusted upstream values.
-function meterUsage(usage, result, meter) {
+function meterUsage(usage, result, meter, failed) {
   const tier = result.serviceTier ?? null;
   if (
     !usage ||
@@ -151,16 +153,16 @@ function meterUsage(usage, result, meter) {
     model,
     tier,
     effort: "low",
+    ...(failed && { failed: true }),
   });
-  if (meteringEnabled)
-    console.error(
-      JSON.stringify({
-        input_tokens: inputTokens,
-        cached_input_tokens: cachedInputTokens,
-        output_tokens: outputTokens,
-        service_tier: tier,
-      }),
-    );
+  if (meteringEnabled())
+    logRecord({
+      input_tokens: inputTokens,
+      cached_input_tokens: cachedInputTokens,
+      output_tokens: outputTokens,
+      service_tier: tier,
+      ...(failed && { failed: true }),
+    });
 }
 
 // A launcher can exit before descendants release their inherited pipes.
@@ -360,7 +362,7 @@ function start([command, prefix], onClose, { home, tier }, override) {
           turn.reject(upstream(data.turn.error));
         else if (turn.answer === undefined)
           turn.reject(Error("Invalid batch answer"));
-        else turn.resolve({ answer: turn.answer, usage: turn.usage });
+        else turn.resolve(turn.answer);
       }
     }
     async function readWorker() {
@@ -392,7 +394,11 @@ function start([command, prefix], onClose, { home, tier }, override) {
     async function initialize() {
       await rpc("initialize", {
         clientInfo: { name: "lev", version },
-        capabilities: { experimentalApi: true },
+        capabilities: {
+          experimentalApi: true,
+          // Lev validates the complete message. Skip the duplicate text stream.
+          optOutNotificationMethods: ["item/agentMessage/delta"],
+        },
       });
       send({ method: "initialized" });
       const account = (await rpc("account/read", { refreshToken: false }))
@@ -513,7 +519,7 @@ function start([command, prefix], onClose, { home, tier }, override) {
         active = turn;
         // From this point a lost acknowledgement could hide a billable turn.
         attempt.phase = "turn";
-        const [{ answer, usage }] = await Promise.all([
+        const submission = Promise.all([
           done.promise,
           rpc("turn/start", {
             threadId: id,
@@ -533,10 +539,17 @@ function start([command, prefix], onClose, { home, tier }, override) {
             turn.early = [];
           }),
         ]);
-        active = undefined;
-        attempt.phase = "decode";
-        const decoded = batch.decode(answer);
-        meterUsage(usage, result, meter);
+        let decoded;
+        try {
+          const [answer] = await submission;
+          attempt.phase = "decode";
+          decoded = batch.decode(answer);
+        } finally {
+          active = undefined;
+          // Only event() for the acknowledged turn can populate usage.
+          // A rejected answer can still represent a billable turn.
+          meterUsage(turn.usage, result, meter, decoded === undefined);
+        }
         clearTimeout(timer);
         const cleanupTimer = setTimeout(
           () => fail(Error("Unsubscribe timed out")),
@@ -575,6 +588,16 @@ export async function inspectAccount(config) {
     throw diagnosticError(e, config.home);
   }
 }
+// Windows process creation is synchronous. A whole pool resuming from the
+// shared catalog lookup can otherwise starve the first workers' RPC replies.
+// Yield between launches without waiting for any worker to finish startup.
+let launchTurn = Promise.resolve();
+function nextLaunch() {
+  const turn = launchTurn;
+  launchTurn = turn.then(() => new Promise(resolve => setImmediate(resolve)));
+  return turn;
+}
+
 export function createWorker() {
   let worker,
     previous,
@@ -601,6 +624,7 @@ export function createWorker() {
           checkProfile(config.home);
           const command = await codexCommand(signal, config.home);
           const override = await lookup(command, config.home, signal);
+          if (process.platform === "win32") await nextLaunch();
           signal?.throwIfAborted();
           if (attempt.deadline !== undefined && performance.now() >= attempt.deadline)
             throw Error("Luna timed out");
@@ -623,7 +647,9 @@ export function workerPool(limit) {
     throw Error("Invalid worker count");
   if (workers && workers.length !== limit)
     throw Error("Worker limit is fixed at startup");
-  workers ??= Array.from({ length: limit }, createWorker);
+  workers ??= Array.from({ length: limit }, () =>
+    cachedWorker(createWorker(), process.env.LUNA_CACHE_DIR),
+  );
   return workers;
 }
 
