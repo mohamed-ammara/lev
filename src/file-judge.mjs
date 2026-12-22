@@ -48,11 +48,11 @@ export async function classify(items, config, workers, checkpoint, hooks = {}) {
     file = join(checkpoint, hash + ".json");
     try {
       const indices = JSON.parse(await readFile(file, "utf8"));
-      if (Array.isArray(indices) && indices.length === items.length &&
-          indices.every(i => Number.isInteger(i) && i >= 0 && i < choices.length))
-        hooks.hit?.();
-        return indices.map(i => choices[i]);
-      throw Error();
+      if (!Array.isArray(indices) || indices.length !== items.length ||
+          !indices.every(i => Number.isInteger(i) && i >= 0 && i < choices.length))
+        throw Error();
+      hooks.hit?.();
+      return indices.map(i => choices[i]);
     } catch (e) {
       if (e.code !== "ENOENT") throw Error("Invalid checkpoint. Use a fresh checkpoint directory.");
     }
