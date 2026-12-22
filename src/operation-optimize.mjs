@@ -2,6 +2,8 @@ import { fields, define, object, question, choices, text } from "./operation.mjs
 import { validate } from "./tools.mjs";
 import { structured } from "./structured.mjs";
 import { passes } from "./passes.mjs";
+import { splitJobs } from "./work-queue.mjs";
+import { largestField } from "./operation-extract.mjs";
 
 const examples = { type:"array",minItems:2,maxItems:500,
   items:object({text,expected:{type:"string"}}) };
@@ -11,37 +13,59 @@ export const definition = define("batch_optimize",
   object({question,choices,train:examples,validation:examples,test:examples}),
   "trials", object({question, validation:metric, selected:{type:"boolean"}, test:{anyOf:[metric,{type:"null"}]}}));
 
+const examplesFor = (split, question, choices) => split.map(({ text }) => ({ question, text, choices }));
+
+function checkSplit(args, name, question) {
+  splitJobs(examplesFor(args[name], question, args.choices), 500, false, name);
+}
+
 export function prepare(args) {
   fields(args,["question","choices","train","validation","test"]);
   const task = validate({ question:args.question, choices:args.choices, text:"" });
   if (!args.choices || JSON.stringify(task).length > 8192) throw Error("Supply a compact question and explicit choices");
   const seen = new Set();
-  for (const split of [args.train,args.validation,args.test]) {
+  for (const name of ["train", "validation", "test"]) {
+    const split = args[name];
     if (!Array.isArray(split) || split.length < 2 || split.length > 500)
       throw Error("Provide 2 to 500 examples per split");
-    for (const row of split) {
-      fields(row,["text","expected"]);
-      validate({question:"?",text:row.text});
+    for (const [index, row] of split.entries()) {
+      try {
+        fields(row, ["text", "expected"]);
+        validate({ question: "?", text: row.text });
+      } catch (error) {
+        throw Error(name + " " + index + ": " + error.message);
+      }
       const key = row.text.trim().normalize().toLowerCase();
       if (!key || seen.has(key) || !task.choices.includes(row.expected))
-        throw Error("Expected unique examples with valid labels");
+        throw Error(name + " " + index + ": Expected unique examples with valid labels");
       seen.add(key);
     }
+    checkSplit(args, name, task.question);
   }
   const sample = args.train.slice(0,12).map(({text,expected}) =>
     ({text:text.slice(0,180).toWellFormed(),expected}));
   const seed = structured([JSON.stringify(sample)],{precise:"string",contrastive:"string"},
     "Write two alternative standalone classification questions from the task and labeled examples. Clarify the decision boundary, keep the labels unchanged, avoid copying examples, and stay under 512 characters.",task);
-  return { ...seed, key:"trials", finish:trials => trials,
-    execute: (_,pool,opts) => optimize(seed,args,passes(pool,opts)) };
+  // Nonnegative integer counters and ratios of counts up to 500 all fit
+  // within the serialized width of Number.MAX_VALUE.
+  const max = Number.MAX_VALUE;
+  const limits = { accuracy: max, tokens: max, elapsed_ms: max };
+  const entries = [task.question, largestField, largestField].map(question =>
+    ({ question, validation: limits, selected: false, test: limits }));
+  return { ...seed, key: "trials", finish: trials => trials, replyBound: { entries },
+    execute: passes(run => optimize(seed, args, run)) };
 }
 
 export async function optimize(seed,args,run) {
-  const [proposals] = (await run(seed.items,seed.split)).labels;
+  const [proposals] = (await run(seed.items)).labels;
   const prompts = [...new Set([args.question,...Object.values(proposals).map(s => s.trim()).filter(Boolean)])];
+  // Validate all candidates locally before spending any evaluation turns.
+  for (const prompt of prompts.slice(1)) {
+    checkSplit(args, "validation", prompt);
+    checkSplit(args, "test", prompt);
+  }
   async function measure(question, split) {
-    const { labels, tokens, elapsed_ms } = await run(split.map(({text}) =>
-      ({question,text,choices:args.choices})));
+    const { labels, tokens, elapsed_ms } = await run(examplesFor(split, question, args.choices));
     const hits = labels.filter((label,i) => label === split[i].expected).length;
     return {accuracy:hits / split.length,tokens,elapsed_ms};
   }
