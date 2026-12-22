@@ -225,6 +225,36 @@ test("grouping balances tasks and restores positions after out-of-order completi
   assert.equal(progress.length, 30);
 });
 
+test("grouped classification preserves each row through prompt encoding, decoding and scheduling", async () => {
+  // Match the four label-set sizes in the public benchmark without using its data.
+  const tasks = [2, 4, 6, 77].map((size, task) => ({
+    question: "Task " + task,
+    choices: Array.from({ length: size }, (_, i) => task + "-" + i),
+  }));
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    ...tasks[i % tasks.length], text: String(i),
+  }));
+  const expected = items.map(({ choices }, i) =>
+    choices[Math.floor(i / tasks.length) % choices.length]);
+  const jobs = planJobs(items, 30);
+  assert.equal(jobs.length, 30);
+  const pool = Array.from({ length: 30 }, (_, slot) => ({
+    async run(job) {
+      const { input, decode } = batchFormat(job);
+      const answers = Object.entries(input.items).map(([key, text]) => {
+        const row = Number(text);
+        assert.equal(input.question, items[row].question);
+        assert.deepEqual(input.choices, items[row].choices);
+        return JSON.stringify(key) + ":" + JSON.stringify(expected[row]);
+      });
+      if (slot % 2 === 0) await new Promise(resolve => setImmediate(resolve));
+      // Serialize members directly so JS won't sort numeric keys before decoding.
+      return decode("{" + answers.reverse().join(",") + "}");
+    },
+  }));
+  assert.deepEqual(await runJobs(jobs, pool), expected);
+});
+
 test("a single wave starts larger enums first without moving labels or batch IDs", async () => {
   const small = ["a", "b"], large = ["c", "d", "e", "f"];
   const items = Array.from({ length: 100 }, (_, i) => ({
