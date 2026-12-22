@@ -59,7 +59,8 @@ export async function classify(items, config, workers, checkpoint, hooks = {}) {
   }
   let labels;
   try {
-    labels = await runJobs(jobs, workers, { config, onUsage: hooks.onUsage, onFailure: hooks.onFailure });
+    labels = await runJobs(jobs, workers, { config, onUsage: hooks.onUsage,
+      onFailure: hooks.onFailure, beforeBatch: hooks.beforeBatch });
   } catch (e) {
     throw Error(publicError(e, config.home));
   }

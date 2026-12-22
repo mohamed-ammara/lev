@@ -11,6 +11,19 @@ const names = readdirSync(new URL(".", import.meta.url), { withFileTypes: true }
 export const hasCommand = name => names.includes(name);
 export function commands() { return names.join(", "); }
 
+export function commandContext() {
+  return {
+    get config() {
+      meteringEnabled();
+      requireCleanProfile();
+      statsProject();
+      validateCacheDir(process.env.LUNA_CACHE_DIR);
+      return settings();
+    },
+    get limit() { return workerLimit(process.env.LUNA_MAX_WORKERS); },
+  };
+}
+
 export async function dispatch(name, args) {
   if (!names.includes(name)) return false;
   const command = await import("./command-" + name + ".mjs");
@@ -18,18 +31,8 @@ export async function dispatch(name, args) {
     if (args.length !== 1) throw Error("Unexpected arguments. Run lev --help.");
     console.log("lev " + command.help);
   } else {
-    const context = {
-      get config() {
-        meteringEnabled();
-        requireCleanProfile();
-        statsProject();
-        validateCacheDir(process.env.LUNA_CACHE_DIR);
-        return settings();
-      },
-      get limit() { return workerLimit(process.env.LUNA_MAX_WORKERS); },
-    };
     try {
-      const value = await command.run(args, context);
+      const value = await command.run(args, commandContext());
       if (value !== undefined) console.log(JSON.stringify(value));
     } finally {
       close();

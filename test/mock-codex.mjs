@@ -227,6 +227,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
         }
         const flag = shared ? items[0] : questions.q0?.text;
+        if (mode === "job-gate") {
+          appendFileSync(process.env.TRACE,"turn\n");
+          const until=Date.now()+15000;
+          while (!fs.existsSync(process.env.TRACE+".release")) {
+            if (Date.now()>until) throw Error("Test gate timed out");
+            await new Promise(resolve=>setTimeout(resolve,20));
+          }
+        }
         if (flag === "hold-pipes") {
           // Outlive the launcher and keep its handles open past both kill timers.
           const orphan = cp.spawn(

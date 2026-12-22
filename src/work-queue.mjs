@@ -178,7 +178,7 @@ export async function runJobs(jobs, workers, options = {}) {
 export async function executeJobs(
   jobs,
   workers,
-  { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
+  { rounds = false, record, config, signal, progress, onFailure, onUsage, beforeBatch } = {},
   call = { retryAvailable: true },
 ) {
   // An exact semantic diff can be resolved locally without any worker turns.
@@ -193,6 +193,7 @@ export async function executeJobs(
       const began = performance.now();
       let usage, raw, deadline;
       for (let number = 1; ; number++) {
+        if (beforeBatch) await beforeBatch();
         signal?.throwIfAborted();
         const attempt = { phase: "startup", deadline };
         usage = undefined;

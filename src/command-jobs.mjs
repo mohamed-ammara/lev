@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, appendFile, open, writeFile, unlink } from "node:fs/promises";
+import { mkdir, rename, rmdir, readdir, readFile, appendFile, open, writeFile, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
@@ -60,12 +60,12 @@ async function read(id,name) {
 function alive(pid) {
   if (!Number.isInteger(pid) || pid<=0) return false;
   try { process.kill(pid,0); return true; }
-  catch(e) { return e.code==="EPERM"; }
+  catch(e) { return e.code!=="ESRCH"; }
 }
 export async function status(id) {
   const row = await read(id,"state");
   if (["running","paused"].includes(row.state) && !alive(row.pid)) row.state="interrupted";
-  if (row.state==="queued" && Date.now()-row.updated>30000) row.state="interrupted";
+  if (["created","queued"].includes(row.state) && Date.now()-row.updated>30000) row.state="interrupted";
   return row;
 }
 export async function list() {
@@ -78,59 +78,130 @@ export async function list() {
   return result.sort((a,b)=>b.updated-a.updated);
 }
 
-async function launch(id) {
-  const lock = join(folder(id),"launch");
-  await writeFile(lock,String(process.pid),{flag:"wx",mode:0o600});
+// Serialize launch, runner claim and user control changes across processes.
+// Rename a populated directory into place. Stale contenders can only remove
+// the exact owner they inspected, never a replacement owner's unique file.
+async function transition(id,operation) {
+  const dir=join(folder(id),"transition");
+  const owner=process.pid+"-"+randomUUID();
+  const staging=dir+"-"+owner;
+  await mkdir(staging,{mode:0o700});
+  let held=false;
   try {
-    const previous = await read(id,"state");
-    if (["running","paused"].includes(previous.state) && alive(previous.pid))
-      throw Error("Job already active");
-    if (previous.state==="queued" && Date.now()-previous.updated<=30000) throw Error("Job starting");
-    const generation=randomUUID();
-    await save(id,"control","run");
-    await save(id,"state",{id,state:"queued",generation,updated:Date.now()});
-    const child = spawn(process.execPath,[fileURLToPath(new URL("./job-runner.mjs",import.meta.url)),id,generation],
-      {detached:true,windowsHide:true,stdio:"ignore"});
-    await once(child,"spawn");
-    child.unref();
-    return {id,state:"queued"};
-  } finally { await unlink(lock); }
+    await writeFile(join(staging,owner),"",{flag:"wx",mode:0o600});
+    for (let i=0;!held;i++) {
+      try {
+        await rename(staging,dir);
+        held=true;
+      } catch (e) {
+        if (!["ENOTEMPTY","EEXIST","EPERM","EACCES","EBUSY"].includes(e.code)) throw e;
+        if (i>=80) throw Error("Job transition busy");
+        try {
+          const entries=await readdir(dir);
+          if (entries.length===1) {
+            const token=entries[0];
+            const pid=Number(token.split("-")[0]);
+            if (!Number.isInteger(pid) || pid<1 || !valid(token.slice(token.indexOf("-")+1)))
+              throw Error("Invalid job lock");
+            if (!alive(pid)) {
+              await unlink(join(dir,token));
+              await rmdir(dir);
+            }
+          } else if (!entries.length) await rmdir(dir);
+        } catch (err) {
+          if (!["ENOENT","ENOTEMPTY","EEXIST","EPERM","EACCES","EBUSY"].includes(err.code)) throw err;
+        }
+        await delay(25);
+      }
+    }
+    return await operation();
+  } finally {
+    const location=held ? dir : staging;
+    await metadataIO(()=>unlink(join(location,owner))).catch(e=>{if(e.code!=="ENOENT") throw e;});
+    try { await rmdir(location); }
+    catch (e) { if (!["ENOENT","ENOTEMPTY","EEXIST"].includes(e.code)) throw e; }
+  }
+}
+
+async function launch(id) {
+  // Older jobs used a plain PID file. Check it under the new transition lock.
+  const lock=join(folder(id),"launch");
+  try {
+    const pid=Number(await readFile(lock,"utf8"));
+    if (!Number.isInteger(pid) || pid<1 || alive(pid)) throw Error("Job already starting");
+    await unlink(lock);
+  } catch(e) { if (e.code!=="ENOENT") throw e; }
+  const generation=randomUUID();
+  await save(id,"control","run");
+  await save(id,"state",{id,state:"queued",generation,updated:Date.now()});
+  const child = spawn(process.execPath,[fileURLToPath(new URL("./job-runner.mjs",import.meta.url)),id,generation],
+    {detached:true,windowsHide:true,stdio:"ignore"});
+  await once(child,"spawn");
+  child.unref();
+  return {id,state:"queued"};
 }
 
 export async function work(id,generation,ctx) {
-  const previous = await read(id,"state");
-  if (previous.state!=="queued" || previous.generation!==generation) return;
   const info = {id,pid:process.pid,started:Date.now()};
-  const report = state => save(id,"state",{...info,state,updated:Date.now()});
-  const cancelled = Error("cancelled");
-  async function control(tally) {
-    Object.assign(info,tally);
-    let request = await read(id,"control");
-    if (request==="pause") {
-      await report("paused");
-      while (request==="pause") {
-        await delay(300);
-        request=await read(id,"control");
-      }
-    }
-    if (request==="cancel") throw cancelled;
-    if (request!=="run") throw Error("Invalid control state");
+  let current, pulse, cancelled=false, writing=Promise.resolve();
+  function report(state) {
+    const snapshot={...info,...current,state,updated:Date.now()};
+    writing=writing.catch(()=>{}).then(()=>save(id,"state",snapshot));
+    return writing;
+  }
+  const claimed=await transition(id,async()=>{
+    const previous=await read(id,"state");
+    if (previous.state!=="queued" || previous.generation!==generation) return false;
     await report("running");
+    return true;
+  });
+  if (!claimed) return;
+
+  // One queue across all slots. A paused slot blocks every later dispatch.
+  let checking=Promise.resolve();
+  function control(tally) {
+    current=tally;
+    checking=checking.then(async()=>{
+      let request=await read(id,"control");
+      if (request==="pause") {
+        clearInterval(pulse);
+        await report("paused");
+        while (request==="pause") {
+          const busy=tally.busy;
+          await delay(300);
+          if (busy!==tally.busy) await report("paused");
+          request=await read(id,"control");
+        }
+        startPulse();
+      }
+      if (request==="cancel") {
+        cancelled=true;
+        throw Error("Cancelled");
+      }
+      if (request!=="run") throw Error("Invalid control state");
+      await report("running");
+    });
+    return checking;
+  }
+  function startPulse() {
+    pulse=setInterval(()=>report("running").catch(()=>{}),1000);
   }
   try {
+    startPulse();
     await control({});
     const flow = await read(id,"workflow");
-    info.workers=ctx.limit;
-    const results=await execute(flow,ctx,control);
-    Object.assign(info,results);
-    await report("completed");
+    await execute(flow,ctx,control);
   } catch(e) {
-    if (e!==cancelled) info.reason = e.message?.startsWith("Workflow token threshold")
-      ? "Workflow budget reached" : "Check workflow, profile, input and output paths";
+    if (!cancelled) info.reason = ["Token budget reached","Cannot continue without token usage"].includes(e.message)
+      ? "Workflow budget reached or usage unavailable" : "Check workflow, profile, input and output paths";
     if (["EBUSY","EPERM","EACCES","EEXIST","ENOENT","ENOSPC"].includes(e.code))
       info.fileError=e.code;
-    await report(e===cancelled ? "cancelled" : "failed");
+    clearInterval(pulse);
+    await report(cancelled ? "cancelled" : "failed");
+    return;
   }
+  clearInterval(pulse);
+  await report("completed");
 }
 
 export async function run([action,arg,...extra]) {
@@ -143,17 +214,20 @@ export async function run([action,arg,...extra]) {
     flow.checkpoint ??= join(folder(id),"progress");
     await save(id,"workflow",flow);
     await save(id,"state",{id,state:"created",updated:Date.now()});
-    return launch(id);
+    return transition(id,()=>launch(id));
   }
   if (action==="status") return status(arg);
   if (!["pause","cancel","resume"].includes(action)) throw Error(help);
-  const row=await status(arg);
-  if (action==="resume" && row.state==="interrupted") return launch(arg);
-  if (row.state==="interrupted" && action==="cancel") {
-    await save(arg,"state",{...row,state:"cancelled",updated:Date.now()});
-    return status(arg);
-  }
-  if (!["running","queued","paused"].includes(row.state)) throw Error("Job is not active");
-  await save(arg,"control",action==="resume" ? "run" : action);
-  return {id:arg,requested:action};
+  return transition(arg,async()=>{
+    const row=await status(arg);
+    if (action==="resume" && row.state==="interrupted") return launch(arg);
+    if (row.state==="interrupted" && action==="cancel") {
+      await save(arg,"state",{...row,state:"cancelled",updated:Date.now()});
+      return status(arg);
+    }
+    if (!["running","queued","paused"].includes(row.state)) throw Error("Job is not active");
+    if (await read(arg,"control")==="cancel") throw Error("Cancellation already requested");
+    await save(arg,"control",action==="resume" ? "run" : action);
+    return {id:arg,requested:action};
+  });
 }
