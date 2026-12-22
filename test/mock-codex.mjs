@@ -227,6 +227,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
         }
         const flag = shared ? items[0] : questions.q0?.text;
+        if (mode === "job-gate") {
+          appendFileSync(process.env.TRACE,"turn\n");
+          const held=flag.startsWith("held-");
+          const until=Date.now()+15000;
+          while (!fs.existsSync(process.env.TRACE+(held?".second":".release"))) {
+            if (Date.now()>until) throw Error("Test gate timed out");
+            await new Promise(resolve=>setTimeout(resolve,20));
+          }
+          if (held && flag.startsWith("held-fail")) process.exit(1);
+        }
         if (flag === "hold-pipes") {
           // Outlive the launcher and keep its handles open past both kill timers.
           const orphan = cp.spawn(
@@ -486,6 +496,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let injected = false;
   cp.spawn = (command, args, opts) => {
+    if (command === process.execPath && args[0] === fileURLToPath(new URL("../src/job-runner.mjs", import.meta.url)))
+      return spawn(command, args, opts);
     if (command === process.execPath && args[0] === "-e" &&
         args[1].includes("process.stdin.pipe(process.stderr)")) {
       if (mode === "slow-relay")
@@ -548,6 +560,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
     return child;
   };
+  if (mode === "job-gate") {
+    const append=fs.promises.appendFile;
+    fs.promises.appendFile=async (path,data,...rest)=>{
+      await append(path,data,...rest);
+      // Make the paused snapshot readable while its writer still awaits I/O.
+      if (data.includes('"state":"paused"') && data.includes('"busy":1'))
+        await new Promise(resolve=>setTimeout(resolve,500));
+    };
+  }
+  if (mode === "job-rmdir") {
+    const remove=fs.promises.rmdir;
+    fs.promises.rmdir=async path=>{
+      if (!path.endsWith("transition")) return remove(path);
+      appendFileSync(process.env.TRACE,"busy\n");
+      throw Object.assign(Error("directory in use"),{code:"EBUSY"});
+    };
+  }
   if (mode === "no-hard-links") fs.promises.link = async () => {
     throw Object.assign(Error("private filesystem details"), { code: "EPERM" });
   };

@@ -60,6 +60,11 @@ export async function load(path) {
 
 const scorePrompt = condition => "Score 1 (worst) to 100 (best): "+condition;
 
+export function pipelineTally(workers=0) {
+  return {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0,
+    judged:0,failures:0,retries:0,busy:0,workers};
+}
+
 export async function execute(flow,ctx,control=async()=>{}) {
   const {source,column,stages,output,checkpoint,max_tokens} = flow;
   try { await lstat(output); throw Error("Choose a new output path"); }
@@ -72,9 +77,15 @@ export async function execute(flow,ctx,control=async()=>{}) {
   const {config,limit} = ctx;
   const pool = workerPool(limit);
   // Keep the same threshold across every stage, criterion and input chunk.
-  const workers = max_tokens ? limitWorkers(pool,{max_tokens}) : pool;
-  const tally = {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0,
-    judged:0,failures:0,retries:0};
+  const slots = max_tokens ? limitWorkers(pool,{max_tokens}) : pool;
+  const tally = pipelineTally(slots.length);
+  const workers=slots.map(worker=>({
+    async run(...args) {
+      tally.busy++;
+      try { return await worker.run(...args); }
+      finally { tally.busy--; }
+    }
+  }));
   const memory = new Map();
   const top = [];
   const last = stages.at(-1);
@@ -86,6 +97,7 @@ export async function execute(flow,ctx,control=async()=>{}) {
     const items = texts.map(text=>validate({question,text,choices}));
     tally.judged+=items.length;
     return classify(items,config,workers,checkpoint,{
+      beforeBatch:checkFailure=>control(tally,checkFailure),
       hit:()=>{tally.checkpoint_hits+=items.length;},
       onFailure:(error,{retry})=>{
         if (["Token budget reached","Cannot continue without token usage"].includes(error.message)) return;
@@ -153,6 +165,7 @@ export async function execute(flow,ctx,control=async()=>{}) {
         if (top.length>step.top_k) top.length=step.top_k;
       }
     }
+    await control(tally);
     if (last.op!=="rank") await save(current);
     tally.rows+=batch.length;
     await control(tally);
