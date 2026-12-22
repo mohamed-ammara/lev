@@ -3,6 +3,9 @@ import { splitJobs } from "./work-queue.mjs";
 import { freshJobs } from "./fresh-workers.mjs";
 
 const types = ["string", "number", "boolean"].flatMap(type => [type, type + "|null"]);
+// A control character expands to six bytes in JSON and seven in its text
+// copy. This also bounds every finite number, boolean and null.
+export const largestField = "\u0001".repeat(512);
 export const definition = define("batch_extract",
   "Extract flat typed records from source texts. Use nullable field types for missing facts. No arbitrary JSON Schema.",
   object({ items: texts(250), schema: {
@@ -40,6 +43,10 @@ export function prepare(args) {
   const question = JSON.stringify(schema);
   return {
     key: "records",
+    replyBound: {
+      count: items.length,
+      largest: Object.fromEntries(entries.map(([name]) => [name, largestField])),
+    },
     // Use the schema signature for the scheduler's encoded input accounting.
     items: items.map(text => ({ question, text, choices: [question], schema, accepts })),
     split: rows => splitJobs(rows, 10),

@@ -99,6 +99,7 @@ function extractionFormat(items) {
       $defs: { row: { type: "object", properties, required: Object.keys(fields), additionalProperties: false } },
     },
     decode(raw) {
+      if (typeof raw !== "string") throw Error("Invalid batch JSON");
       let data;
       try {
         data = JSON.parse(raw);

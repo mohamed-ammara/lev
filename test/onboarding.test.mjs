@@ -63,6 +63,19 @@ function fixture(t) {
   return { root, home, file, run };
 }
 
+test("doctor and setup exit after a late workspace warning on piped stderr", (t) => {
+  const { root, run } = fixture(t);
+  for (const command of ["doctor", "setup"]) {
+    const result = run(command, command === "setup" ? "1\nstandard\nn\n" : "", {
+      FAKE_CODEX: "lifecycle", TRACE: join(root, "trace"),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Signed in with ChatGPT/);
+    assert.match(result.stderr, /could not remove a temporary workspace/);
+    assert.doesNotMatch(result.stderr, /private cleanup path/);
+  }
+});
+
 test("doctor warns about global instructions and setup preserves the clean profile check", (t) => {
   const { root, home, run } = fixture(t);
   writeFileSync(join(home, "AGENTS.md"), "private sentinel");
@@ -81,6 +94,70 @@ test("doctor warns about global instructions and setup preserves the clean profi
   const entry = JSON.parse(setup.stdout.slice(setup.stdout.indexOf("{")))
     .mcpServers.lev;
   assert.equal(entry.env.LUNA_REQUIRE_CLEAN_PROFILE, "1");
+});
+
+test("cache settings are checked before startup and carried in the MCP entry", t => {
+  const { root, run, file } = fixture(t);
+  for (const command of ["setup", "doctor", "serve"]) {
+    const result = run(command, "", { LUNA_CACHE_DIR: "private-path" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /LUNA_CACHE_DIR/);
+    assert.doesNotMatch(result.stderr, /private-path/);
+    assert.equal(result.stdout, "");
+  }
+  const env = { LUNA_CACHE_DIR: join(root, "cache") };
+  const result = run("setup", "1\ninherit\ny\n", env);
+  assert.equal(result.status, 0, result.stderr);
+  const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+  assert.deepEqual(entry.env, env);
+  assert.deepEqual(JSON.parse(readFileSync(file)), {});
+});
+
+test("setup preserves explicit metering and rejects invalid values before saving", (t) => {
+  const { run, file } = fixture(t);
+  for (const value of ["", "typo"]) {
+    const result = run("setup", "1\nstandard\ny\n", { LUNA_METER: value });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /LUNA_METER/);
+    assert.equal(existsSync(file), false);
+  }
+  for (const value of ["0", "1"]) {
+    const result = run("setup", "1\ninherit\ny\n", { LUNA_METER: value });
+    assert.equal(result.status, 0, result.stderr);
+    const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+    assert.deepEqual(entry.env, { LUNA_METER: value });
+    assert.deepEqual(JSON.parse(readFileSync(file)), {});
+    const check = run("serve", handshake + JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "judge", arguments: { question: "OK?", text: "test" } },
+    }) + "\n", entry.env);
+    assert.equal(check.status, 0);
+    assert.match(check.stdout, /"label":"yes"/);
+    if (value === "0") assert.equal(check.stderr, "");
+    else assert.equal(JSON.parse(check.stderr).input_tokens, 19);
+  }
+  assert.equal(run("serve", handshake, { LUNA_METER: "2" }).status, 1);
+});
+
+test("usage history settings fail before startup and setup prints only explicit options", t => {
+  const { run, file } = fixture(t);
+  for (const env of [{ LUNA_STATS: "typo" }, { LUNA_STATS: "1", LUNA_PROJECT: "private name!" }]) {
+    for (const command of ["setup", "doctor", "serve"]) {
+      const result = run(command, "", env);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, env.LUNA_PROJECT ? /LUNA_PROJECT/ : /LUNA_STATS/);
+      assert.doesNotMatch(result.stderr, /private name|typo/);
+      assert.equal(result.stdout, "");
+    }
+    assert.equal(existsSync(file), false);
+  }
+  for (const env of [{ LUNA_STATS: "0" }, { LUNA_STATS: "1", LUNA_PROJECT: "work" }]) {
+    const result = run("setup", "1\ninherit\ny\n", env);
+    assert.equal(result.status, 0, result.stderr);
+    const entry = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))).mcpServers.lev;
+    assert.deepEqual(entry.env, env);
+    assert.deepEqual(JSON.parse(readFileSync(file)), {});
+  }
 });
 
 test("setup checks the default profile, never the workspace, for empty CODEX_HOME", (t) => {
@@ -278,6 +355,30 @@ test("Windows discovery resolves pnpm targets without invoking shims", async (t)
   }
 });
 
+test("Windows tracks native npm and pnpm workers even if the launcher exits early", {
+  skip: !["x64", "arm64"].includes(process.arch),
+}, async (t) => {
+  const { root } = fixture(t);
+  const platform = "codex-win32-" + process.arch;
+  const target = (process.arch === "x64" ? "x86_64" : "aarch64") + "-pc-windows-msvc";
+  for (const [layout, vendor, bin] of [
+    ["npm", "node_modules/@openai/" + platform, "bin"],
+    ["pnpm", "../" + platform, "bin"],
+    ["legacy", ".", "codex"],
+  ]) {
+    const dir = join(root, layout);
+    const js = layout === "pnpm" ? installShim(dir, "global/5").js
+      : join(dir, "node_modules/@openai/codex/bin/codex.js");
+    mkdirSync(join(js, ".."), { recursive: true });
+    writeFileSync(js, "");
+    const native = join(realpathSync.native(js), "../..", vendor, "vendor", target, bin);
+    mkdirSync(native, { recursive: true });
+    const exe = join(native, "codex.exe");
+    writeFileSync(exe, "");
+    assert.deepEqual(await windowsCodex(dir, () => assert.fail()), [exe, []]);
+  }
+});
+
 test("codex.exe takes precedence over npm, then pnpm in the same directory", async (t) => {
   const { root } = fixture(t);
   const { js } = installShim(root, "global/5");
@@ -428,8 +529,10 @@ test(
         "-Command",
         script,
       ],
-      { encoding: "utf8", timeout: 15000 },
+      // Cold Windows runners can spend over 15 seconds starting PowerShell.
+      { encoding: "utf8", timeout: 60000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
     );
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), "current");
   },
