@@ -83,6 +83,19 @@ for (const mode of process.platform === "win32" ? ["delay", "desktop-delay"] : [
   });
 }
 
+test("Windows processes pending callbacks during a cold launch wave", {
+  skip: process.platform !== "win32",
+}, t => {
+  const { env, run } = fixture(t, "launch-turns");
+  env.LUNA_MAX_WORKERS = "4";
+  const items = Array.from({ length: 100 }, (_, i) => ({ question: "?", text: String(i) }));
+  const { out } = run([packet(1, "tools/call", { name: "batch_judge", arguments: { items } })]);
+  assert.deepEqual(out[0].result.structuredContent.labels, Array(100).fill("yes"));
+  const events = readFileSync(env.TRACE, "utf8").trim().split(" ");
+  assert.equal(events.filter(event => event === "start").length, 4);
+  assert.ok(events.indexOf("yield") > 0 && events.indexOf("yield") < events.lastIndexOf("start"));
+});
+
 test("batch_score returns integers and rejects invalid scales and texts", (t) => {
   const request = (id, scale, items = ["one", "two"]) =>
     packet(id, "tools/call", { name: "batch_score", arguments: { question: "Quality?", scale, items } });

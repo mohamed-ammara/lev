@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "author": "Lev contributors",
-  "description": "Classify and search text, evaluate criteria, extract typed records, check vote agreement, request evidence and compare revisions with GPT-6 Luna through Codex over MCP stdio.",
+  "description": "Classify and search text, extract records, discover themes, review uncertain labels and compare prompts with GPT-6 Luna through Codex over MCP stdio.",
   "type": "module",
   "engines": {
     "node": ">=22"

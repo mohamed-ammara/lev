@@ -24,6 +24,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
+      if (method === "initialize") {
+        assert.equal(params.capabilities.experimentalApi, true);
+        assert.deepEqual(params.capabilities.optOutNotificationMethods, ["item/agentMessage/delta"]);
+      }
       if (id === "probe" && mode === "server-rpc") {
         assert.equal(JSON.parse(line).error.code, -32601);
         appendFileSync(process.env.TRACE, "disabled");
@@ -119,7 +123,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes/.test(params.baseInstructions))
+        if (!shared && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes|Write two alternative/.test(params.baseInstructions))
           assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
@@ -196,6 +200,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           if (task && fields.topic0) {
             row = Object.fromEntries(Object.keys(fields).map(key => [key, null]));
             if (mode !== "no-themes") row.topic0 = mode === "long-theme" ? "Z".repeat(80) : "Billing";
+          } else if (task && fields.precise) {
+            row = { precise: "Better", contrastive: mode === "long-prompt" ? "Z".repeat(512) : "Alternative" };
           } else if (task) {
             assert.deepEqual(fields.evidence.type, ["string", "null"]);
             row = { label: task.choices[0], evidence: "Monday" };
@@ -500,6 +506,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       assert.ok(!args.some((a) => a.startsWith("model_catalog_json=")));
     verifyCommand(command);
     if (mode === "lifecycle") appendFileSync(process.env.TRACE, "start ");
+    if (mode === "launch-turns") {
+      appendFileSync(process.env.TRACE, "start ");
+      setImmediate(() => appendFileSync(process.env.TRACE, "yield "));
+    }
     const child = spawn(
       process.execPath,
       [fileURLToPath(import.meta.url), ...args],

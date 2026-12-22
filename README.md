@@ -286,7 +286,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers all twelve [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all fifteen [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -359,6 +359,20 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 [Compare two collections](docs/diff.md) of up to 2,000 records each by stable ID. The `changes` array includes additions, removals and exact matches found locally. Only edited text pairs go to the model for comparison.
 
+### `batch_discover`
+
+[Discover recurring themes](docs/discover.md) from a sample, then classify up to 10,000 texts. Each entry in `categories` pairs a theme with its original zero-based indices. Review the themes before reusing them as fixed choices.
+
+### `batch_adaptive`
+
+[Classify up to 3,000 texts](docs/adaptive.md) and ask for two additional judgments when Luna indicates uncertainty. Each entry in `results` contains a label, an escalation flag and the judgment count. A disagreement between the two reviews returns a null label.
+
+### `batch_optimize`
+
+[Compare a question with two generated variants](docs/optimize.md) using separate training, validation and test sets. The `trials` array reports validation accuracy for each distinct question and test accuracy only for the winner. Generation and evaluation can consume up to five passes.
+
+These three tools share one budget across all passes. Progress counts completed judgments, including generation, and omits the total because later passes depend on earlier answers.
+
 ## Per-call budgets
 
 An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
@@ -372,6 +386,8 @@ Lev queues tool calls and processes one call at a time using the [configured wor
 With the default limit and 1,000 short items sharing one question and choice list, the [scheduler](src/work-queue.mjs) uses ten batches of 100. With a limit of 50 the same input uses 40 batches of 25. Each batch contains at most 500 items. Workers take the next available batch as they finish. Lev splits by size before assigning workers. Twenty 30 KiB texts can therefore run in five parallel batches of four. Lev allows 4,096 characters per question, 32,768 per text and 256 per choice. The planner budgets 128 KiB of encoded input including an allowance for keys, 15,000 bytes of encoded choice sets and 1,000 enum entries per batch. Identical choice sets count once. Lev rejects items that exceed these budgets before they enter the queue.
 
 The planner groups items only when the questions and ordered choices match exactly. It keeps the original plan if there are too many distinct tasks, size limits require extra batches, or grouping would exceed a budget or twice the planned batch size. In any batch of two or more items with one shared task, Lev sends the full question and choices once and assigns each text a numeric answer key. Single items and mixed batches use the v1.3.0 format with a question per text. By default, Lev evaluates repeated texts separately. With [result caching](#result-caching) enabled, identical items in a worker batch share one result.
+
+When all grouped batches can run at once, Lev assigns the first worker slots to batches with more label choices. This keeps the same questions, labels and texts together and preserves the original result order. On Windows, Lev processes replies between worker launches so early workers can start while the rest of the pool loads.
 
 Lev supports MCP revisions `2025-06-18` and `2025-11-25`. Complete the initialize request and send `notifications/initialized` before listing or calling tools. Each tool returns text plus structured output under the key described in [Tools](#tools). Send a progress token for counts after each batch. Pings and tool discovery remain responsive during inference. Cancellation removes queued work or stops active workers. Already submitted work can still consume account usage.
 
@@ -410,7 +426,7 @@ Lev uses the experimental Codex app-server interface. It reads the bundled model
 
 ## Result caching
 
-`batch_extract`, `batch_verify` and `batch_consensus` bypass the local result cache, including duplicate removal. They reuse the same worker pool as other tools.
+`batch_extract`, `batch_verify`, `batch_consensus`, `batch_discover`, `batch_adaptive` and `batch_optimize` bypass the local result cache, including duplicate removal. They reuse the same worker pool as other tools.
 
 Fully cached batches count as completed work with zero tokens in usage history and per-call budgets. For partial hits, Lev counts only the turn for the remaining items. If Codex omits usage for that turn, a token budget prevents the next batch from starting.
 

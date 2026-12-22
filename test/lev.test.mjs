@@ -225,6 +225,34 @@ test("grouping balances tasks and restores positions after out-of-order completi
   assert.equal(progress.length, 30);
 });
 
+test("a single wave starts larger enums first without moving labels or batch IDs", async () => {
+  const small = ["a", "b"], large = ["c", "d", "e", "f"];
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    question: "Q", text: String(i), choices: i % 2 ? large : small,
+  }));
+  const jobs = planJobs(items, 4);
+  const original = jobs.slice();
+  const started = [], records = [];
+  const workers = Array.from({ length: 4 }, () => ({
+    async run(group, meter) {
+      started.push(jobs.indexOf(group));
+      meter({ inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 });
+      return JSON.stringify(group.map(r => r.choices[Number(r.text) % r.choices.length]));
+    },
+  }));
+  const expected = items.map(r => r.choices[Number(r.text) % r.choices.length]);
+  assert.deepEqual(await runJobs(jobs, workers, { record: r => records.push(r) }), expected);
+  assert.deepEqual(started, [2, 3, 0, 1]);
+  assert.deepEqual(records.sort((a, b) => a.slot - b.slot).map(r => r.index), started);
+  assert.deepEqual(jobs.slice(), original);
+  // Limited or serialized calls must keep the original spending order.
+  for (const budget of [{ max_workers: 2 }, { max_tokens: 8 }]) {
+    started.length = 0;
+    assert.deepEqual(await runJobs(jobs, workers, { config: { budget } }), expected);
+    assert.deepEqual(started, [0, 1, 2, 3]);
+  }
+});
+
 test("grouping respects size limits, rare tasks and original error indices", () => {
   const item = { question: "x", text: "", choices: ["yes", "no"] };
   const rare = { ...item, question: "y" };
