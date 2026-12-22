@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { dirname, extname, resolve } from "node:path";
-import { open, mkdir, link, unlink, lstat, readFile } from "node:fs/promises";
+import { open, mkdir, unlink, lstat, readFile } from "node:fs/promises";
 import { rows } from "./file-rows.mjs";
-import { classify } from "./file-judge.mjs";
+import { classify, checkLinks, linkFile } from "./file-judge.mjs";
+import { limitWorkers } from "./budget.mjs";
 import { validate } from "./tools.mjs";
 import { workerPool } from "./engine.mjs";
 
@@ -39,6 +40,7 @@ export function workflow(data, base) {
     } else {
       fields(options,op==="rank" ? ["condition","top_k"] : ["condition"]);
       validate({question:options.condition,text:""});
+      if (op==="rank") validate({question:scorePrompt(options.condition),text:""});
       if (op==="rank" && (i!==steps.length-1 || !Number.isInteger(options.top_k) ||
           options.top_k<1 || options.top_k>10000)) invalid();
     }
@@ -56,29 +58,45 @@ export async function load(path) {
   return workflow(data,dirname(resolve(path)));
 }
 
+const scorePrompt = condition => "Score 1 (worst) to 100 (best): "+condition;
+
 export async function execute(flow,ctx,control=async()=>{}) {
   const {source,column,stages,output,checkpoint,max_tokens} = flow;
   try { await lstat(output); throw Error("Choose a new output path"); }
   catch (e) { if (e.code!=="ENOENT") throw e; }
-  if (checkpoint) await mkdir(checkpoint,{recursive:true,mode:0o700});
+  await checkLinks(dirname(output));
+  if (checkpoint) {
+    await mkdir(checkpoint,{recursive:true,mode:0o700});
+    await checkLinks(checkpoint);
+  }
   const {config,limit} = ctx;
-  const workers = workerPool(limit);
-  const tally = {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0};
+  const pool = workerPool(limit);
+  // Keep the same threshold across every stage, criterion and input chunk.
+  const workers = max_tokens ? limitWorkers(pool,{max_tokens}) : pool;
+  const tally = {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0,
+    judged:0,failures:0,retries:0};
   const memory = new Map();
   const top = [];
   const last = stages.at(-1);
   const temp = output+"."+randomUUID();
   const handle = await open(temp,"wx",0o600);
+  let spool, offset=0;
   async function ask(texts,question,choices) {
     await control(tally);
-    if (max_tokens && (tally.tokens>=max_tokens || tally.missing_usage))
-      throw Error("Workflow token threshold reached or usage unavailable");
     const items = texts.map(text=>validate({question,text,choices}));
+    tally.judged+=items.length;
     return classify(items,config,workers,checkpoint,{
       hit:()=>{tally.checkpoint_hits+=items.length;},
-      record:({usage})=>{
+      onFailure:(error,{retry})=>{
+        if (["Token budget reached","Cannot continue without token usage"].includes(error.message)) return;
+        tally.failures++;
+        if (retry) tally.retries++;
+      },
+      onUsage:usage=>{
+        if (usage?.cacheOnly) return;
         tally.turns++;
-        if (usage) tally.tokens+=usage.inputTokens+usage.outputTokens;
+        const total=tally.tokens+usage?.inputTokens+usage?.outputTokens;
+        if (Number.isSafeInteger(total)) tally.tokens=total;
         else tally.missing_usage++;
       },
     });
@@ -119,9 +137,18 @@ export async function execute(flow,ctx,control=async()=>{}) {
         }
         current = fresh;
       } else {
-        const values = await ask(texts,"Score 1 (worst) to 100 (best): "+step.condition,scores);
-        current.forEach((r,i)=>{r.score=Number(values[i]);});
-        top.push(...current);
+        const values = await ask(texts,scorePrompt(step.condition),scores);
+        // Only keep offsets across chunks. Even unselected metadata can be
+        // nearly a megabyte per winner. Never reread a mutable source file.
+        const cutoff=top[step.top_k-1]?.score ?? 0;
+        for (const [i,record] of current.entries()) {
+          const score=Number(values[i]);
+          if (score<=cutoff) continue;
+          const data=Buffer.from(JSON.stringify({...record,score})+"\n");
+          await spool.writeFile(data);
+          top.push({index:record.index,score,offset,length:data.length});
+          offset+=data.length;
+        }
         top.sort((a,b)=>b.score-a.score || a.index-b.index);
         if (top.length>step.top_k) top.length=step.top_k;
       }
@@ -131,6 +158,7 @@ export async function execute(flow,ctx,control=async()=>{}) {
     await control(tally);
   }
   try {
+    if (last.op==="rank") spool=await open(temp+".rank","wx+",0o600);
     const format = extname(source);
     let header, batch=[], bytes=0;
     for await (let row of rows(source,format)) {
@@ -154,15 +182,29 @@ export async function execute(flow,ctx,control=async()=>{}) {
       }
     }
     if (batch.length) await processChunk(batch);
-    if (last.op==="rank") await save(top);
-    await control(tally);
+    if (!tally.rows) throw Error("No data rows");
+    for (const entry of top) {
+      const data=Buffer.allocUnsafe(entry.length);
+      for (let n=0;n<data.length;) {
+        const {bytesRead}=await spool.read(data,n,data.length-n,entry.offset+n);
+        if (!bytesRead) throw Error("Incomplete ranking data");
+        n+=bytesRead;
+      }
+      await handle.writeFile(data);
+      tally.written++;
+    }
     await handle.close();
-    await link(temp,output);
+    await control(tally);
+    await linkFile(temp,output);
     return tally;
   } catch (e) {
     if (e instanceof SyntaxError) throw Error("Malformed JSON data");
     throw e;
   } finally {
+    if (spool) {
+      await spool.close();
+      await unlink(temp+".rank").catch(()=>{});
+    }
     await handle.close();
     await unlink(temp).catch(()=>{});
   }

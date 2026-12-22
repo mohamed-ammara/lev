@@ -1,3 +1,7 @@
+import { track } from "./stats.mjs";
+import { limitWorkers } from "./budget.mjs";
+import { EncodedInputError } from "./limits.mjs";
+
 const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
 
 export function workerLimit(value = "standard") {
@@ -29,7 +33,7 @@ export function planBatch(size, limit = profiles.standard) {
 }
 
 // Budget the encoded text and distinct enums before allocating a full schema.
-export function splitJobs(items, batchSize, balanced = false) {
+export function splitJobs(items, batchSize, balanced = false, split) {
   const jobs = [];
   let group = [],
     sets = new Set(),
@@ -49,9 +53,7 @@ export function splitJobs(items, batchSize, balanced = false) {
       Buffer.byteLength(JSON.stringify([item.question, item.text])) + 128;
     const labels = Buffer.byteLength(signature);
     if (size + labels > 131072 || labels > 15000)
-      throw Error(
-        "Item " + index + " exceeds the encoded text or choice budget",
-      );
+      throw new EncodedInputError(index, split);
     const extra = !sets.has(signature);
     if (
       group.length >= target ||
@@ -132,11 +134,18 @@ export async function schedule(jobs, execute, rounds = false, count = 4) {
   if (!Number.isInteger(count) || count < 1)
     throw Error("Invalid worker count");
   const results = new Array(jobs.length);
+  // Larger choice sets tend to take longer. Give them the first worker
+  // slots when all homogeneous groups can run concurrently. Preserve the
+  // original batch indices for results, progress accounting and diagnostics.
+  const order = jobs.positions && jobs.length <= count
+    ? jobs.map((_, i) => i).sort((a, b) => jobs[b][0].choices.length - jobs[a][0].choices.length)
+    : undefined;
   let next = 0;
   let failure;
   async function consume(slot, limit) {
     while (!failure && next < limit) {
-      const index = next++;
+      const position = next++;
+      const index = order ? order[position] : position;
       try {
         results[index] = await execute(jobs[index], slot, index);
       } catch (error) {
@@ -162,15 +171,21 @@ export async function bulk(items, workers, options = {}) {
   return runJobs(splitJobs(items, batchSize, balanced), workers, options);
 }
 
-export async function runJobs(
+export async function runJobs(jobs, workers, options = {}) {
+  return track(options, tracked => executeJobs(jobs, workers, tracked));
+}
+
+export async function executeJobs(
   jobs,
   workers,
-  { rounds = false, record, config, signal, progress, onFailure } = {},
+  { rounds = false, record, config, signal, progress, onFailure, onUsage } = {},
+  call = { retryAvailable: true },
 ) {
+  // An exact semantic diff can be resolved locally without any worker turns.
+  if (!jobs.length) return [];
   const total = jobs.reduce((n, group) => n + group.length, 0);
+  if (config?.budget) workers = limitWorkers(workers, config.budget);
   let completed = 0;
-  // Limit recovery to one extra worker launch across all batches in this call.
-  let retryAvailable = true;
   const start = performance.now();
   const blocks = await schedule(
     jobs,
@@ -180,6 +195,7 @@ export async function runJobs(
       for (let number = 1; ; number++) {
         signal?.throwIfAborted();
         const attempt = { phase: "startup", deadline };
+        usage = undefined;
         try {
           raw = await workers[slot].run(
             group,
@@ -196,8 +212,8 @@ export async function runJobs(
           const now = performance.now();
           deadline = attempt.deadline;
           const retry =
-            retryAvailable && attempt.retryable === true && now < deadline;
-          retryAvailable = false;
+            call.retryAvailable && attempt.retryable === true && now < deadline;
+          call.retryAvailable = false;
           onFailure?.(error, {
             batch: index + 1,
             worker: slot + 1,
@@ -207,6 +223,10 @@ export async function runJobs(
             retry,
           });
           if (!retry) throw error;
+        } finally {
+          // A turn may have incurred usage even when its answer was rejected.
+          if (usage || raw !== undefined || ["turn", "decode"].includes(attempt.phase))
+            onUsage?.(usage);
         }
       }
       signal?.throwIfAborted();
@@ -214,12 +234,15 @@ export async function runJobs(
       if (
         !Array.isArray(labels) ||
         labels.length !== group.length ||
-        group.some((item, i) => !item.choices.includes(labels[i]))
+        group.some((item, i) => item.accepts
+          ? !item.accepts(labels[i])
+          : !item.choices.includes(labels[i]))
       )
         throw Error("Invalid batch answer");
       completed += group.length;
       await progress?.(completed, total);
       record?.({
+        size: group.length,
         index,
         slot,
         start: began - start,

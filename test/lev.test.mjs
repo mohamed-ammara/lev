@@ -8,7 +8,36 @@ import {
   adaptiveBulk, bulk, planBatch, planJobs, runJobs, schedule, workerLimit,
 } from "../src/work-queue.mjs";
 import { workerPool } from "../src/engine.mjs";
+import { prepare as score } from "../src/operation-score.mjs";
+import { checkOperationOutput, operationResult, MAX_RESULT } from "../src/limits.mjs";
 const workers = workerPool(10);
+
+test("score scales include both endpoints and reject malformed inputs", () => {
+  const args = { question: "?", items: ["x"], scale: [1, 5] };
+  for (const scale of [[-1000000,-999901], [999901,1000000]]) {
+    const plan = score({ ...args, scale });
+    const choices = plan.items[0].choices;
+    assert.equal(choices.length, 100);
+    assert.deepEqual(plan.finish([choices[0], choices.at(-1)]), scale);
+  }
+  for (const extra of [
+    { scale: [-1000001,-1000000] }, { scale: [1000000,1000001] },
+    { scale: Array(2) }, { items: Array(1) }, { other: true },
+    { question: null }, { question: " " }, { question: "x".repeat(4097) },
+  ]) assert.throws(() => score({ ...args, ...extra }));
+});
+
+test("reply bounds include result metadata and both JSON encodings before inference", () => {
+  const largest = { label: "x".repeat(170), agreement: 1, votes: 2 };
+  const plan = (count) => ({ key: "results", replyBound: { count, largest } });
+  assert.throws(() => checkOperationOutput({ key: "results" }), /Missing/);
+  assert.throws(() => checkOperationOutput(plan(5000)), /2 MiB/);
+  const size = n => Buffer.byteLength(JSON.stringify(operationResult("results", Array(n).fill(largest))));
+  const count = Math.floor((MAX_RESULT - size(0) + 2) / (size(1) - size(0) + 2));
+  assert.ok(size(count) <= MAX_RESULT && size(count + 1) > MAX_RESULT);
+  checkOperationOutput(plan(count));
+  assert.throws(() => checkOperationOutput(plan(count + 1)), /2 MiB/);
+});
 
 test("MCP handshake, tools and invalid inputs", async (t) => {
   const calls = [
@@ -65,7 +94,7 @@ test("MCP handshake, tools and invalid inputs", async (t) => {
   assert.ok(replies[1].tools[0].inputSchema.properties.choices.maxItems >= 77);
   assert.equal(replies[0].protocolVersion, "2025-06-18");
   assert.deepEqual(
-    replies[1].tools.map((t) => t.name),
+    replies[1].tools.slice(0, 2).map((t) => t.name),
     ["judge", "batch_judge"],
   );
   for (const reply of replies.slice(2, 6)) assert.equal(reply.isError, true);
@@ -194,6 +223,34 @@ test("grouping balances tasks and restores positions after out-of-order completi
   assert.deepEqual(result, items.map((_, i) => choices[i % choices.length]));
   assert.equal(progress.at(-1), 1000);
   assert.equal(progress.length, 30);
+});
+
+test("a single wave starts larger enums first without moving labels or batch IDs", async () => {
+  const small = ["a", "b"], large = ["c", "d", "e", "f"];
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    question: "Q", text: String(i), choices: i % 2 ? large : small,
+  }));
+  const jobs = planJobs(items, 4);
+  const original = jobs.slice();
+  const started = [], records = [];
+  const workers = Array.from({ length: 4 }, () => ({
+    async run(group, meter) {
+      started.push(jobs.indexOf(group));
+      meter({ inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 });
+      return JSON.stringify(group.map(r => r.choices[Number(r.text) % r.choices.length]));
+    },
+  }));
+  const expected = items.map(r => r.choices[Number(r.text) % r.choices.length]);
+  assert.deepEqual(await runJobs(jobs, workers, { record: r => records.push(r) }), expected);
+  assert.deepEqual(started, [2, 3, 0, 1]);
+  assert.deepEqual(records.sort((a, b) => a.slot - b.slot).map(r => r.index), started);
+  assert.deepEqual(jobs.slice(), original);
+  // Limited or serialized calls must keep the original spending order.
+  for (const budget of [{ max_workers: 2 }, { max_tokens: 8 }]) {
+    started.length = 0;
+    assert.deepEqual(await runJobs(jobs, workers, { config: { budget } }), expected);
+    assert.deepEqual(started, [0, 1, 2, 3]);
+  }
 });
 
 test("grouping respects size limits, rare tasks and original error indices", () => {

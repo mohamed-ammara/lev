@@ -24,6 +24,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
+      if (method === "initialize") {
+        assert.equal(params.capabilities.experimentalApi, true);
+        assert.deepEqual(params.capabilities.optOutNotificationMethods, ["item/agentMessage/delta"]);
+      }
       if (id === "probe" && mode === "server-rpc") {
         assert.equal(JSON.parse(line).error.code, -32601);
         appendFileSync(process.env.TRACE, "disabled");
@@ -119,7 +123,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared) assert.match(params.baseInstructions, /named choice set/);
+        if (!shared && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes|Write two alternative/.test(params.baseInstructions))
+          assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
         assert.equal(params.approvalPolicy, "never");
@@ -188,8 +193,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        const { questions, choices, items } = JSON.parse(params.input[0].text);
+        let { questions, choices, items, sources, task, question } = JSON.parse(params.input[0].text);
+        if (sources) {
+          const fields = params.outputSchema.$defs.row.properties;
+          let row;
+          if (task && fields.topic0) {
+            row = Object.fromEntries(Object.keys(fields).map(key => [key, null]));
+            if (mode !== "no-themes") row.topic0 = mode === "long-theme" ? "Z".repeat(80) : "Billing";
+          } else if (task && fields.precise) {
+            row = { precise: "Better", contrastive: mode === "long-prompt" ? "Z".repeat(512) : "Alternative" };
+          } else if (task) {
+            assert.deepEqual(fields.evidence.type, ["string", "null"]);
+            row = { label: task.choices[0], evidence: "Monday" };
+          } else {
+            assert.deepEqual(fields.salary.type, ["number", "null"]);
+            row = { company: "Acme", salary: null, remote: true };
+          }
+          questions = Object.fromEntries(Object.keys(sources).map(k => [k, { choices: "row" }]));
+          choices = { row: [row] };
+        }
         assert.equal(!!items, shared);
+        if (mode === "pool-trace")
+          appendFileSync(process.env.TRACE, JSON.stringify({
+            pid: process.pid, size: Object.keys(items ?? questions).length,
+          }) + "\n");
         if (mode === "prompt-trace")
           appendFileSync(process.env.TRACE, JSON.stringify([process.pid, shared]) + "\n");
         if (mode === "grouped-tickets")
@@ -199,7 +226,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           assert.ok([250, 251].includes(Object.keys(questions).length));
           assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
         }
-        const flag = shared ? items[0] : questions.q0.text;
+        const flag = shared ? items[0] : questions.q0?.text;
         if (flag === "hold-pipes") {
           // Outlive the launcher and keep its handles open past both kill timers.
           const orphan = cp.spawn(
@@ -218,6 +245,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         }
         if (flag === "crash") process.exit(1);
         if (flag === "hang") continue;
+        if (mode === "slow-exit" && flag === "bad") setTimeout(() => {}, 5000);
         if (flag === "slow") await new Promise((r) => setTimeout(r, 350));
         const emit = (method, data) =>
           console.log(
@@ -263,6 +291,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             k, shared ? choices[0] : choices[q.choices][0],
           ]),
         );
+        if (mode === "pool-trace" && !sources) {
+          for (const [key, row] of Object.entries(items ?? questions)) {
+            const text = shared ? row : row.text;
+            const options = shared ? choices : choices[row.choices];
+            const prompt = shared ? question : row.question;
+            if (text === "uncertain" && options.includes("__review__")) labels[key] = "__review__";
+            if (text === "uncertain" && prompt.startsWith("Check for counterexamples.")) labels[key] = options[1];
+          }
+        }
         emit("item/completed", {
           item: {
             type: "agentMessage",
@@ -281,7 +318,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
                         : JSON.stringify(labels),
           },
         });
-        if (mode !== "no-meter")
+        if (mode !== "no-meter" && !(mode === "mixed-meter" && flag === "unmetered"))
           emit("thread/tokenUsage/updated", {
             tokenUsage: {
               last: {
@@ -312,6 +349,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
 } else {
+  if (mode === "stall-discovery" && process.argv[1].endsWith("lev.mjs"))
+    await new Promise(() => setInterval(() => {}, 1000));
   const spawn = cp.spawn;
   // Exercise the package fallback even on machines with a standalone CLI.
   if (process.platform === "win32")
@@ -360,7 +399,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     globalThis.setTimeout = (fn, ms, ...args) =>
       original(fn, ms === 90000 ? 500 : ms, ...args);
   }
+  const workerPids = new Set();
   cp.execFile = (command, args, opts, cb) => {
+    // A slow Windows worker can outlive stdin EOF. Exercise Lev's direct
+    // child.kill() fallback without running taskkill on the test machine.
+    if (process.platform === "win32" && command.endsWith("taskkill.exe")) {
+      assert.equal(command, join(process.env.SystemRoot, "System32", "taskkill.exe"));
+      assert.deepEqual(args, ["/PID", args[1], "/T", "/F"]);
+      assert.ok(workerPids.has(args[1]));
+      if (mode === "slow-exit") appendFileSync(process.env.TRACE, "taskkill");
+      return cb(Error("simulated taskkill failure"));
+    }
     assert.equal(opts.env.OPENAI_TEST_MARKER, undefined);
     assert.equal(opts.env.T3CODE_TEST_MARKER, undefined);
     if (process.env.EXPECT_HOME)
@@ -439,6 +488,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   cp.spawn = (command, args, opts) => {
     if (command === process.execPath && args[0] === fileURLToPath(new URL("../src/job-runner.mjs", import.meta.url)))
       return spawn(command, args, opts);
+    if (command === process.execPath && args[0] === "-e" &&
+        args[1].includes("process.stdin.pipe(process.stderr)")) {
+      if (mode === "slow-relay")
+        return spawn(command, ["-e", "setTimeout(() => {" + args[1] + "}, 1250)"], opts);
+      if (mode === "missing-relay")
+        return spawn(join(process.env.HOME, "missing-relay"), args, opts);
+      return spawn(command, args, opts);
+    }
     for (const setting of [
       "include_environment_context=false",
       "include_permissions_instructions=false",
@@ -451,6 +508,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       assert.ok(!args.some((a) => a.startsWith("model_catalog_json=")));
     verifyCommand(command);
     if (mode === "lifecycle") appendFileSync(process.env.TRACE, "start ");
+    if (mode === "launch-turns") {
+      appendFileSync(process.env.TRACE, "start ");
+      setImmediate(() => appendFileSync(process.env.TRACE, "yield "));
+    }
     const child = spawn(
       process.execPath,
       [fileURLToPath(import.meta.url), ...args],
@@ -459,6 +520,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         env: { ...opts.env, NODE_OPTIONS: "" },
       },
     );
+    workerPids.add(String(child.pid));
     if (mode === "lifecycle")
       child.once("close", () => appendFileSync(process.env.TRACE, "end "));
     if (!injected && ["stdin", "stdout", "stderr"].includes(mode)) {
@@ -487,6 +549,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           : process.emit(mode),
       );
     return child;
+  };
+  if (mode === "no-hard-links") fs.promises.link = async () => {
+    throw Object.assign(Error("private filesystem details"), { code: "EPERM" });
   };
   syncBuiltinESMExports();
 }
