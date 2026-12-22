@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cli } from "./command-helper.mjs";
 import { workflow } from "../src/command-pipeline.mjs";
-import { existsSync, readdirSync, appendFileSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, appendFileSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 test("pipeline validates before work, checkpoints and ranks globally", t=>{
   const {run,write,read,env}=cli(t);
   const data={source:"a.csv",column:"text",checkpoint:"cache",steps:[
@@ -66,7 +67,7 @@ test("budget stops inside a stage after one charged or unmetered turn", t=>{
   }
 });
 
-test("wide ranked rows survive chunk boundaries on a small heap and leave no spool", t=>{
+test("wide ranked rows survive chunk boundaries on a small heap and leave no spool", async t=>{
   const {run,write,path,env}=cli(t);
   const source=write("wide.jsonl","");
   for (let i=0;i<64;i++)
@@ -79,7 +80,35 @@ test("wide ranked rows survive chunk boundaries on a small heap and leave no spo
   assert.deepEqual(readdirSync(env.HOME).filter(f=>f.startsWith("top.")),["top.jsonl"]);
   const {size}=statSync(path("top.jsonl"));
   assert.ok(size>60*900000);
-  const lines=readFileSync(path("top.jsonl"),"utf8").trimEnd().split("\n");
-  assert.equal(JSON.parse(lines[59]).row.text,"row59");
-  assert.equal(JSON.parse(lines[59]).row.payload.at(-1),"é");
+  const file=await open(path("top.jsonl"));
+  try {
+    let n=0;
+    for await (const line of file.readLines()) {
+      const {row}=JSON.parse(line);
+      assert.equal(row.text,"row"+n++);
+      assert.equal(row.payload.at(-1),"é");
+    }
+    assert.equal(n,60);
+  } finally { await file.close(); }
+});
+
+test("rank restores mixed scores, rejects invalid checkpoint arrays and cleans up", t=>{
+  const {run,write,read,path,env}=cli(t);
+  const data={source:"rank.csv",column:"text",checkpoint:"cache",
+    steps:[{rank:{condition:"Quality?",top_k:2}}]};
+  write("rank.csv","text\none\ntwo\nthree\nfour\n");
+  const go=output=>run("pipeline",write("flow.json",JSON.stringify({...data,output})));
+  const first=go("initial.jsonl");
+  assert.equal(first.status,0,first.stderr);
+  const key="cache/"+readdirSync(path("cache"))[0];
+  write(key,"[50,0,20,0]");
+  assert.equal(JSON.parse(go("ranked.jsonl").stdout).checkpoint_hits,4);
+  assert.deepEqual(read("ranked.jsonl").trim().split("\n").map(line=>JSON.parse(line).index),[1,3]);
+  for (const value of [[],[1,2,3,100],[1,2,3,null]]) {
+    write(key,JSON.stringify(value));
+    const r=go("invalid.jsonl");
+    assert.equal(r.status,1);
+    assert.match(r.stderr,/Invalid checkpoint/);
+    assert.ok(!readdirSync(env.HOME).some(file=>file.startsWith("invalid.jsonl")));
+  }
 });
