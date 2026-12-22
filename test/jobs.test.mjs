@@ -11,6 +11,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { promisify } from "node:util";
 import { workflow } from "../src/command-pipeline.mjs";
 import { execFile, spawn } from "node:child_process";
+import { executeJobs } from "../src/work-queue.mjs";
 
 test("journal reader skips partial records and reads a bounded tail",async t=>{
   const {write}=cli(t);
@@ -89,7 +90,8 @@ test("a paused job observes cancellation before submitting any model work",async
   assert.equal(state,"paused");
   assert.equal(run("jobs","cancel",id).status,0);
   await done;
-  assert.equal(JSON.parse(run("jobs","status",id).stdout).state,"cancelled");
+  const row=JSON.parse(run("jobs","status",id).stdout);
+  assert.deepEqual([row.state,row.turns,row.tokens,row.missing_usage],["cancelled",0,0,0]);
 });
 
 function fixture(t,mode="job-gate") {
@@ -176,6 +178,92 @@ test("failed jobs distinguish billed, unmetered and pre-submission failures",asy
     const row=await waitState(f,id,"failed");
     assert.deepEqual([row.failures,row.turns,row.tokens,row.missing_usage,row.busy],[1,turns,tokens,missing,0]);
   }
+});
+
+test("local validation failure before inference records known zero usage",async t=>{
+  const f=fixture(t);
+  f.write("result.jsonl","existing");
+  const {id}=f.command("submit",f.manifest);
+  const row=await waitState(f,id,"failed");
+  assert.deepEqual([row.turns,row.tokens,row.missing_usage,row.failures],[0,0,0,0]);
+  assert.equal(f.turns(),0);
+  assert.equal(f.read("result.jsonl"),"existing");
+});
+
+test("a locked empty transition directory does not invalidate an acknowledged request",t=>{
+  const f=fixture(t,"job-rmdir");
+  const id=randomUUID(), dir=".lev/jobs/"+id;
+  mkdirSync(f.path(dir),{recursive:true});
+  f.write(dir+"/state",JSON.stringify({id,state:"running",pid:process.pid})+"\n");
+  f.write(dir+"/control",'"run"\n');
+  assert.equal(f.command("pause",id).requested,"pause");
+  assert.ok(f.read("trace").trim().split("\n").length>1);
+  assert.equal(f.read(dir+"/control").match(/"pause"/g).length,1);
+  f.env.FAKE_CODEX="ok";
+  assert.equal(f.command("resume",id).requested,"resume");
+});
+
+test("a slot returning from a control check skips dispatch after sibling failure",async()=>{
+  const wait=Promise.withResolvers();
+  let checks=0,turns=0;
+  const worker={async run(){
+    turns++;
+    setImmediate(wait.resolve);
+    throw Error("first worker failed");
+  }};
+  const group=[{choices:["yes","no"]}];
+  await assert.rejects(executeJobs([group,group],[worker,worker],{
+    beforeBatch:()=>++checks===2 ? wait.promise : undefined,
+  }),/first worker failed/);
+  assert.equal(checks,2);
+  assert.equal(turns,1);
+});
+
+async function pauseWithOneActive(t,fail=false) {
+  const f=fixture(t);
+  f.env.LUNA_MAX_WORKERS="2";
+  const texts=Array.from({length:16},(_,i)=>
+    (i===6 ? (fail?"held-fail":"held-ok") : "").padEnd(20000,"x"));
+  f.write("a.csv","text\n"+texts.join("\n")+"\n");
+  const {id}=f.command("submit",f.manifest);
+  await until(()=>f.turns()===2);
+  f.command("pause",id);
+  f.write("trace.release","");
+  const paused=await waitState(f,id,"paused");
+  assert.equal(paused.busy,1);
+  return {f,id};
+}
+
+test("a worker finishing during a paused report refreshes usage without resume",async t=>{
+  const {f,id}=await pauseWithOneActive(t);
+  f.write("trace.second","");
+  const row=await until(async()=>{
+    const state=await latest(f.path(".lev/jobs/"+id+"/state"));
+    return state.state==="paused" && state.busy===0 && state;
+  });
+  assert.deepEqual([row.turns,row.tokens],[2,44]);
+  f.command("cancel",id);
+  await waitState(f,id,"cancelled");
+});
+
+test("cancelling a paused job does not restart running heartbeats during drain",async t=>{
+  const {f,id}=await pauseWithOneActive(t);
+  f.command("cancel",id);
+  await delay(2100);
+  f.write("trace.second","");
+  await waitState(f,id,"cancelled");
+  const journal=f.read(".lev/jobs/"+id+"/state");
+  assert.doesNotMatch(journal.slice(journal.indexOf('"state":"paused"')),/"state":"running"/);
+  assert.equal(f.turns(),2);
+});
+
+test("a failed active turn releases a paused sibling without another model request",async t=>{
+  const {f,id}=await pauseWithOneActive(t,true);
+  f.write("trace.second","");
+  const row=await waitState(f,id,"failed");
+  assert.equal(row.failures,1);
+  assert.equal(f.turns(),2);
+  assert.equal(existsSync(f.path("result.jsonl")),false);
 });
 
 test("a paused pool drains both active turns and blocks later slots",async t=>{

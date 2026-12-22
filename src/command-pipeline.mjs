@@ -60,6 +60,11 @@ export async function load(path) {
 
 const scorePrompt = condition => "Score 1 (worst) to 100 (best): "+condition;
 
+export function pipelineTally(workers=0) {
+  return {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0,
+    judged:0,failures:0,retries:0,busy:0,workers};
+}
+
 export async function execute(flow,ctx,control=async()=>{}) {
   const {source,column,stages,output,checkpoint,max_tokens} = flow;
   try { await lstat(output); throw Error("Choose a new output path"); }
@@ -73,8 +78,7 @@ export async function execute(flow,ctx,control=async()=>{}) {
   const pool = workerPool(limit);
   // Keep the same threshold across every stage, criterion and input chunk.
   const slots = max_tokens ? limitWorkers(pool,{max_tokens}) : pool;
-  const tally = {rows:0,written:0,turns:0,tokens:0,missing_usage:0,checkpoint_hits:0,
-    judged:0,failures:0,retries:0,busy:0,workers:slots.length};
+  const tally = pipelineTally(slots.length);
   const workers=slots.map(worker=>({
     async run(...args) {
       tally.busy++;
@@ -93,7 +97,7 @@ export async function execute(flow,ctx,control=async()=>{}) {
     const items = texts.map(text=>validate({question,text,choices}));
     tally.judged+=items.length;
     return classify(items,config,workers,checkpoint,{
-      beforeBatch:()=>control(tally),
+      beforeBatch:checkFailure=>control(tally,checkFailure),
       hit:()=>{tally.checkpoint_hits+=items.length;},
       onFailure:(error,{retry})=>{
         if (["Token budget reached","Cannot continue without token usage"].includes(error.message)) return;

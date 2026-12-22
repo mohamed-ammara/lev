@@ -142,12 +142,15 @@ export async function schedule(jobs, execute, rounds = false, count = 4) {
     : undefined;
   let next = 0;
   let failure;
+  function checkFailure() {
+    if (failure) throw failure;
+  }
   async function consume(slot, limit) {
     while (!failure && next < limit) {
       const position = next++;
       const index = order ? order[position] : position;
       try {
-        results[index] = await execute(jobs[index], slot, index);
+        results[index] = await execute(jobs[index], slot, index, checkFailure);
       } catch (error) {
         failure ??= error;
       }
@@ -189,11 +192,15 @@ export async function executeJobs(
   const start = performance.now();
   const blocks = await schedule(
     jobs,
-    async (group, slot, index) => {
+    async (group, slot, index, checkFailure) => {
       const began = performance.now();
       let usage, raw, deadline;
       for (let number = 1; ; number++) {
-        if (beforeBatch) await beforeBatch();
+        if (beforeBatch) {
+          await beforeBatch(checkFailure);
+          // A sibling may have failed while this slot was waiting for resume.
+          checkFailure();
+        }
         signal?.throwIfAborted();
         const attempt = { phase: "startup", deadline };
         usage = undefined;
