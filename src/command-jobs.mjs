@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingsPath } from "./config.mjs";
-import { load, execute } from "./command-pipeline.mjs";
+import { load, execute, pipelineTally } from "./command-pipeline.mjs";
 
 export const help = "jobs submit WORKFLOW.json | list | status ID | pause ID | resume ID | cancel ID";
 const root = join(dirname(settingsPath),"jobs");
@@ -17,11 +17,12 @@ function folder(id) {
 }
 // Virus scanners can briefly lock a metadata file on Windows.
 // Retry only local metadata I/O. Never replay the workflow or a model turn.
+const sharingViolation = code=>["EPERM","EACCES","EBUSY"].includes(code);
 export async function metadataIO(operation) {
   for (let attempt=0; ; attempt++) {
     try { return await operation(); }
     catch (error) {
-      if (attempt>=6 || !["EPERM","EACCES","EBUSY"].includes(error.code)) throw error;
+      if (attempt>=6 || !sharingViolation(error.code)) throw error;
       await delay(10 * 2**attempt);
     }
   }
@@ -64,7 +65,11 @@ function alive(pid) {
 }
 export async function status(id) {
   const row = await read(id,"state");
-  if (["running","paused"].includes(row.state) && !alive(row.pid)) row.state="interrupted";
+  if (["running","paused"].includes(row.state) && !alive(row.pid)) {
+    row.state="interrupted";
+    // Preserve uncertainty across cancellation without guessing a turn count.
+    row.usage_uncertain=true;
+  }
   if (["created","queued"].includes(row.state) && Date.now()-row.updated>30000) row.state="interrupted";
   return row;
 }
@@ -118,8 +123,13 @@ async function transition(id,operation) {
   } finally {
     const location=held ? dir : staging;
     await metadataIO(()=>unlink(join(location,owner))).catch(e=>{if(e.code!=="ENOENT") throw e;});
-    try { await rmdir(location); }
-    catch (e) { if (!["ENOENT","ENOTEMPTY","EEXIST"].includes(e.code)) throw e; }
+    try { await metadataIO(()=>rmdir(location)); }
+    catch (e) {
+      // The token is gone. A contender can reclaim the empty directory.
+      // A Windows sharing violation must not undo an acknowledged launch.
+      if (!["ENOENT","ENOTEMPTY","EEXIST"].includes(e.code) &&
+          !(held && sharingViolation(e.code))) throw e;
+    }
   }
 }
 
@@ -133,7 +143,7 @@ async function launch(id) {
   } catch(e) { if (e.code!=="ENOENT") throw e; }
   const generation=randomUUID();
   await save(id,"control","run");
-  await save(id,"state",{id,state:"queued",generation,updated:Date.now()});
+  await save(id,"state",{id,state:"queued",generation,...pipelineTally(),updated:Date.now()});
   const child = spawn(process.execPath,[fileURLToPath(new URL("./job-runner.mjs",import.meta.url)),id,generation],
     {detached:true,windowsHide:true,stdio:"ignore"});
   await once(child,"spawn");
@@ -143,7 +153,7 @@ async function launch(id) {
 
 export async function work(id,generation,ctx) {
   const info = {id,pid:process.pid,started:Date.now()};
-  let current, pulse, cancelled=false, writing=Promise.resolve();
+  let current=pipelineTally(), pulse, cancelled=false, writing=Promise.resolve();
   function report(state) {
     const snapshot={...info,...current,state,updated:Date.now()};
     writing=writing.catch(()=>{}).then(()=>save(id,"state",snapshot));
@@ -159,36 +169,39 @@ export async function work(id,generation,ctx) {
 
   // One queue across all slots. A paused slot blocks every later dispatch.
   let checking=Promise.resolve();
-  function control(tally) {
+  function control(tally,checkFailure) {
     current=tally;
     checking=checking.then(async()=>{
+      checkFailure?.();
       let request=await read(id,"control");
       if (request==="pause") {
         clearInterval(pulse);
+        pulse=undefined;
+        let busy=tally.busy;
         await report("paused");
         while (request==="pause") {
-          const busy=tally.busy;
           await delay(300);
-          if (busy!==tally.busy) await report("paused");
+          checkFailure?.();
+          if (busy!==tally.busy) {
+            busy=tally.busy;
+            await report("paused");
+          }
           request=await read(id,"control");
         }
-        startPulse();
       }
       if (request==="cancel") {
         cancelled=true;
         throw Error("Cancelled");
       }
       if (request!=="run") throw Error("Invalid control state");
+      checkFailure?.();
+      pulse??=setInterval(()=>report("running").catch(()=>{}),1000);
       await report("running");
     });
     return checking;
   }
-  function startPulse() {
-    pulse=setInterval(()=>report("running").catch(()=>{}),1000);
-  }
   try {
-    startPulse();
-    await control({});
+    await control(current);
     const flow = await read(id,"workflow");
     await execute(flow,ctx,control);
   } catch(e) {
@@ -213,7 +226,7 @@ export async function run([action,arg,...extra]) {
     await mkdir(folder(id),{recursive:true,mode:0o700});
     flow.checkpoint ??= join(folder(id),"progress");
     await save(id,"workflow",flow);
-    await save(id,"state",{id,state:"created",updated:Date.now()});
+    await save(id,"state",{id,state:"created",...pipelineTally(),updated:Date.now()});
     return transition(id,()=>launch(id));
   }
   if (action==="status") return status(arg);
