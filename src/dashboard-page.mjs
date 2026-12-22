@@ -17,21 +17,21 @@ td:first-child{font-family:monospace}td[data-state=running]{color:#09754e;font-w
 <main><header><b>Lev / Local monitor</b><span id="status" role="status">Connecting…</span></header>
 <h1>Pipeline activity</h1><section id="cards"></section>
 <div class="row"><h2>Job history</h2><select aria-label="Filter jobs" id="filter"><option value="">All jobs</option><option>running</option><option>paused</option><option>completed</option><option>failed</option><option>cancelled</option><option>queued</option><option>interrupted</option></select></div>
-<div class="table"><table><thead><tr><th>Job ID</th><th>State</th><th>Rows read</th><th>Written</th><th>Rows/s</th><th>Workers</th><th>Tokens</th><th>Retries</th><th>Failures</th><th>Updated</th></tr></thead><tbody></tbody></table>
+<div class="table"><table><thead><tr><th>Job ID</th><th>State</th><th>Rows read</th><th>Written</th><th>Rows/s</th><th>Workers</th><th>Turns</th><th>Tokens</th><th>Retries</th><th>Failures</th><th>Updated</th></tr></thead><tbody></tbody></table>
 <div id="empty">No jobs yet. Submit a workflow with <code>lev jobs submit flow.json</code>.</div></div>
-<p>Totals cover retained jobs. An asterisk marks incomplete token data. Reuse counts judgments restored from checkpoints. Row counts update at chunk boundaries.</p></main>
+<p>Totals cover the latest attempt of each retained job. An asterisk marks incomplete token data. Reuse counts judgments restored from checkpoints. Row counts update at chunk boundaries.</p></main>
 <script>
 const el=s=>document.querySelector(s),fmt=n=>n.toLocaleString(),node=(tag,text)=>{const x=document.createElement(tag);x.textContent=text;return x};
 let jobs=[];
 function render(){
  const sum=k=>jobs.reduce((s,j)=>s+j[k],0),reuse=sum("checkpoint_hits");
  const cards=el("#cards"),body=el("tbody");cards.replaceChildren();body.replaceChildren();
- for(const [title,value] of [["Running jobs",jobs.filter(j=>j.state==="running").length],["Active workers",sum("busy")],["Rows processed",sum("rows")],["Reported tokens",fmt(sum("tokens"))+(sum("missing_usage")?"*":"")],["Checkpoint reuse",Math.round(100*reuse/Math.max(1,sum("judged")))+"%"],["Failed attempts",sum("failures")]]){
+ for(const [title,value] of [["Running jobs",jobs.filter(j=>j.state==="running").length],["Active workers",sum("busy")],["Rows processed",sum("rows")],["Reported tokens",fmt(sum("tokens"))+(jobs.some(j=>j.incomplete)?"*":"")],["Checkpoint reuse",Math.round(100*reuse/Math.max(1,sum("judged")))+"%"],["Failed attempts",sum("failures")]]){
   const card=node("article",title);card.append(node("b",fmt(value)));cards.append(card)
  }
  for(const j of jobs.filter(j=>!el("#filter").value||j.state===el("#filter").value)){
   const tr=node("tr",""),time=(j.state==="running"?Date.now():j.updated)-j.started;
-  for(const v of [j.id.slice(0,8),j.state,fmt(j.rows),fmt(j.written),j.started&&time>0?(j.rows*1000/time).toFixed(1):"–",j.busy+" / "+j.workers,fmt(j.tokens)+(j.missing_usage?"*":""),j.retries,j.failures,new Date(j.updated).toLocaleString()])tr.append(node("td",v));
+  for(const v of [j.id.slice(0,8),j.state,fmt(j.rows),fmt(j.written),j.started&&time>0?(j.rows*1000/time).toFixed(1):"–",j.busy+" / "+j.workers,fmt(j.turns),fmt(j.tokens)+(j.incomplete?"*":""),j.retries,j.failures,new Date(j.updated).toLocaleString()])tr.append(node("td",v));
   tr.cells[0].title=j.id;tr.cells[1].dataset.state=j.state;body.append(tr)
  }
  el("#empty").hidden=body.rows.length>0;

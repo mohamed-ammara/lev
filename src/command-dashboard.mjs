@@ -6,13 +6,22 @@ import { page } from "./dashboard-page.mjs";
 
 export const help = "dashboard";
 const keys = ["started","updated","rows","written","tokens","turns","checkpoint_hits",
-  "missing_usage","busy","workers","retries","failures","judged","reused"];
+  "missing_usage","busy","workers","retries","failures","judged"];
+const states=new Set(["created","queued","running","paused","interrupted","completed","cancelled","failed"]);
+const count=value=>Number.isSafeInteger(value) && value>=0;
 
 export function snapshot(rows) {
   return rows.map(job => {
-    const row = {id:String(job.id), state:String(job.state)};
-    for (const k of keys) row[k]=Number.isSafeInteger(job[k]) && job[k]>=0 ? job[k] : 0;
-    if (row.state!=="running") row.busy=0;
+    const row = {
+      id:typeof job.id==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id) ? job.id : "unknown",
+      state:states.has(job.state) ? job.state : "unknown",
+    };
+    for (const k of keys) row[k]=count(job[k]) ? job[k] : 0;
+    if (!["running","paused"].includes(row.state)) row.busy=0;
+    // An interrupted runner may not have recorded its last turn.
+    row.incomplete=row.missing_usage>0 || row.state==="interrupted" ||
+      (!["created","queued"].includes(row.state) &&
+        (!count(job.tokens) || !count(job.missing_usage) || !count(job.turns)));
     return row;
   });
 }
