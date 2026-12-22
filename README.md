@@ -286,7 +286,7 @@ For **clients that use JSON** with `mcpServers`, merge the entry from setup or a
 }
 ```
 
-Restart the client and check that it discovers all twelve [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
+Restart the client and check that it discovers all fifteen [tools](#tools). The client needs an absolute Node.js executable path or `node` on PATH, plus access to the same Codex installation and profile as Lev. The server waits for MCP messages on stdin, so a silent terminal after `node src/lev.mjs` is expected.
 
 ## Tools
 
@@ -359,6 +359,20 @@ An example response is `["no", "yes"]`, returned as JSON in the MCP text content
 
 [Compare two collections](docs/diff.md) of up to 2,000 records each by stable ID. The `changes` array includes additions, removals and exact matches found locally. Only edited text pairs go to the model for comparison.
 
+### `batch_discover`
+
+[Discover recurring themes](docs/discover.md) from a sample, then classify up to 10,000 texts. Each entry in `categories` pairs a theme with its original zero-based indices. Review the themes before reusing them as fixed choices.
+
+### `batch_adaptive`
+
+[Classify up to 3,000 texts](docs/adaptive.md) and ask for two additional judgments when Luna indicates uncertainty. Each entry in `results` contains a label, an escalation flag and the judgment count. A disagreement between the two reviews returns a null label.
+
+### `batch_optimize`
+
+[Compare a question with two generated variants](docs/optimize.md) using separate training, validation and test sets. The `trials` array reports validation accuracy for each distinct question and test accuracy only for the winner. Generation and evaluation can consume up to five passes.
+
+These three tools share one budget across all passes. Progress counts completed judgments, including generation, and omits the total because later passes depend on earlier answers.
+
 ## Per-call budgets
 
 An MCP caller can add `"budget":{"max_workers":2,"max_tokens":50000,"max_duration_seconds":120}` to the tool arguments. All three fields are optional positive integers. Supply at least one. Limits apply to one call after it leaves the queue. Worker caps (1–50) cannot raise the server limit. The duration limit (1–86,400 seconds) stops active workers and further scheduling. Already submitted work can still consume quota.
@@ -410,7 +424,7 @@ Lev uses the experimental Codex app-server interface. It reads the bundled model
 
 ## Result caching
 
-`batch_extract`, `batch_verify` and `batch_consensus` bypass the local result cache, including duplicate removal. They reuse the same worker pool as other tools.
+`batch_extract`, `batch_verify`, `batch_consensus`, `batch_discover`, `batch_adaptive` and `batch_optimize` bypass the local result cache, including duplicate removal. They reuse the same worker pool as other tools.
 
 Fully cached batches count as completed work with zero tokens in usage history and per-call budgets. For partial hits, Lev counts only the turn for the remaining items. If Codex omits usage for that turn, a token budget prevents the next batch from starting.
 
