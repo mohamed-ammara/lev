@@ -40,7 +40,7 @@ For **other clients**, register a local stdio server named `lev` with the Node e
 
 Check the saved entry in the target client. For Codex CLI with `codex` on PATH, run `codex mcp get lev --json` again and verify the command, arguments, tier and enabled state. Keep private configuration out of chat.
 
-Confirm that the client discovers `judge`, `batch_judge`, `batch_score`, `batch_rank`, `batch_dedupe`, `batch_filter`, `semantic_search`, `batch_evaluate`, `batch_extract`, `batch_consensus`, `batch_verify` and `semantic_diff`. If a restart is needed first, test the local server separately. Launch the configured command and send these newline-delimited messages to stdin, then close stdin.
+Confirm that the client discovers `judge`, `batch_judge`, `batch_score`, `batch_rank`, `batch_dedupe`, `batch_filter`, `semantic_search`, `batch_evaluate`, `batch_extract`, `batch_consensus`, `batch_verify`, `semantic_diff`, `batch_discover`, `batch_adaptive` and `batch_optimize`. If a restart is needed first, test the local server separately. Launch the configured command and send these newline-delimited messages to stdin, then close stdin.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"lev-install-check","version":"1"}}}
