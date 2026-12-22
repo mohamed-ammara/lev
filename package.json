@@ -1,10 +1,10 @@
 {
   "name": "lev-mcp",
-  "version": "1.4.2",
+  "version": "1.9.0",
   "private": true,
   "license": "MIT",
   "author": "Lev contributors",
-  "description": "Classify text with GPT-6 Luna through Codex over MCP stdio.",
+  "description": "Classify and search text, extract records, discover themes, review uncertain labels and compare prompts with GPT-6 Luna through Codex over MCP stdio.",
   "type": "module",
   "engines": {
     "node": ">=22"
