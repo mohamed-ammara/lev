@@ -19,7 +19,7 @@ export function snapshot(rows) {
     for (const k of keys) row[k]=count(job[k]) ? job[k] : 0;
     if (!["running","paused"].includes(row.state)) row.busy=0;
     // An interrupted runner may not have recorded its last turn.
-    row.incomplete=row.missing_usage>0 || row.state==="interrupted" ||
+    row.incomplete=row.missing_usage>0 || row.state==="interrupted" || job.usage_uncertain===true ||
       (!["created","queued"].includes(row.state) &&
         (!count(job.tokens) || !count(job.missing_usage) || !count(job.turns)));
     return row;
