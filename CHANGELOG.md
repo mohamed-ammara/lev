@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0 - 2026-12-22
+
+- Discover themes in a sample and group up to 10,000 texts by their original indices with `batch_discover`. (#16)
+- Classify up to 3,000 texts with `batch_adaptive`. Only uncertain items receive two extra judgments. A disagreement returns a null label. (#19)
+- Compare the original question and up to two generated alternatives with `batch_optimize`. Lev selects a winner on validation data and evaluates only that question on the held-out test set. (#20)
+- Check known input sizes and potential replies before starting workers. The three new tools bypass the local result cache and share one budget and usage record across all passes.
+- Process replies between Windows worker launches, skip duplicate streamed text fragments, and start batches with larger choice sets first when all grouped batches can run concurrently. Results stay in input order.
+
 ## 1.8.0 - 2026-12-21
 
 - Apply 2–20 named criteria to each text with `batch_evaluate`. Each criterion can have its own question and labels. (#5)

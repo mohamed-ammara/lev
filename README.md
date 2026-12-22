@@ -23,9 +23,17 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.8.0
+## What's new in v1.9.0
 
-Restart Lev and refresh your client's tool list to discover five new MCP tools. Existing calls keep their arguments and result formats.
+Restart Lev and refresh your client's tool list to see all 15 tools. Three new tools help you build and refine a classification task.
+
+- Use [`batch_discover`](docs/discover.md) to find themes in a sample and group the full collection by theme. Save the names as fixed choices if you need comparable results across runs.
+- Use [`batch_adaptive`](docs/adaptive.md) to give uncertain items two extra reviews. If the reviews disagree, Lev returns a null label so you can check the item yourself.
+- Use [`batch_optimize`](docs/optimize.md) to compare your question with generated alternatives on labeled examples. Only the validation winner runs on the held-out test set.
+
+These tools can use several model turns. All passes share one [call budget](#per-call-budgets) and bypass the local result cache.
+
+## Evaluation, extraction and verification in v1.8.0
 
 - Use [`batch_evaluate`](docs/evaluate.md) to check several criteria at once, or [`batch_extract`](docs/extract.md) to turn text into typed records.
 - Use [`batch_verify`](docs/verify.md) to locate a supporting quote in the source. Use [`batch_consensus`](docs/consensus.md) to see how often repeated judgments agree. Each vote consumes a separate model turn per batch.
