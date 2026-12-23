@@ -112,3 +112,23 @@ test("rank restores mixed scores, rejects invalid checkpoint arrays and cleans u
     assert.ok(!readdirSync(env.HOME).some(file=>file.startsWith("invalid.jsonl")));
   }
 });
+
+test("pipeline accepts uppercase extensions and rejects oversized dedupe texts before inference", t => {
+  const { run, write, path } = cli(t);
+  write("UPPER.CSV", "text\nhello\n");
+  const ok = run("pipeline", write("upper.json", JSON.stringify({
+    source: "UPPER.CSV", column: "text", output: "OUT.JSONL",
+    steps: [{ filter: { condition: "Keep?" } }],
+  })));
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).written, 1);
+  write("huge.csv", "text\n" + "a".repeat(20000) + "\n");
+  const bad = run("pipeline", write("dedupe.json", JSON.stringify({
+    source: "huge.csv", column: "text", output: "dedupe.jsonl",
+    steps: [{ dedupe: { condition: "Same?" } }],
+  })));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /32768-character comparison/);
+  assert.doesNotMatch(bad.stderr, /input_tokens/);
+  assert.equal(existsSync(path("dedupe.jsonl")), false);
+});

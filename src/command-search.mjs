@@ -10,16 +10,21 @@ export const help = "search PATH QUERY [--top N] [--candidates N] [--dry-run]\n"
   "Hidden and credential-like names are skipped, including the root. Git ignores do not apply. " +
   "Queries without a three-character term use a literal match.";
 const extensions = new Set(".js .ts .jsx .tsx .mjs .cjs .md .txt .py .java .cs .go .rs .rb .sql .php .html .css .cpp .c .h .swift .kt .vue".split(" "));
-const skip = new Set(["node_modules","dist","build","coverage","vendor","target","__pycache__"]);
+const skip = new Set(["node_modules","dist","build","coverage","vendor","target","__pycache__","venv"]);
 
 async function* files(path) {
   const name = basename(path);
   if (name.startsWith(".") || skip.has(name.toLowerCase()) ||
       /secret|credential|private[_-]?key|password|tokens?(?:[.]|$)|[.]min[.]/i.test(name)) return;
-  const st = await lstat(path);
+  let st;
+  try { st = await lstat(path); }
+  catch (e) { if (["EACCES","EPERM","ENOENT"].includes(e.code)) return; throw e; }
   if (st.isSymbolicLink()) return;
   if (st.isDirectory()) {
-    for (const child of (await readdir(path)).sort()) yield* files(join(path, child));
+    let entries;
+    try { entries = await readdir(path); }
+    catch (e) { if (["EACCES","EPERM","ENOENT"].includes(e.code)) return; throw e; }
+    for (const child of entries.sort()) yield* files(join(path, child));
   } else if (st.isFile() && st.size <= 1048576 && extensions.has(extname(path).toLowerCase()))
     yield path;
 }
@@ -31,7 +36,9 @@ export async function candidates(path, query, limit) {
   const best = [];
   const trim = () => best.sort((a,b) => b.hits-a.hits).splice(limit);
   for await (const file of files(path)) {
-    const data = await readFile(file);
+    let data;
+    try { data = await readFile(file); }
+    catch (e) { if (["EACCES","EPERM","ENOENT"].includes(e.code)) continue; throw e; }
     if (data.includes(0)) continue;
     const lines = data.toString("utf8").split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 24) {

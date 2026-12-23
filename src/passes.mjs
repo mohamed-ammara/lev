@@ -11,9 +11,10 @@ export function passes(operation) {
     const workers = budget ? limitWorkers(pool, budget) : pool;
     const call = { retryAvailable: true };
     let completed = 0;
+    const limit = Math.min(pool.length, budget?.max_workers ?? pool.length);
     return operation(async rows => {
       tracked.signal?.throwIfAborted();
-      const jobs = initial ?? planJobs(rows, pool.length);
+      const jobs = initial ?? planJobs(rows, limit);
       initial = undefined;
       const start = performance.now();
       let tokens = 0, measured = true;

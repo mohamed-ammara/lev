@@ -45,6 +45,8 @@ test("search shortlists locally and emits source line numbers",t=>{
   write("a.js","let x = 1;\n".repeat(24)+"retry a payment");
   mkdirSync(path("node_modules"));
   write("node_modules/h.js","payment retry");
+  mkdirSync(path("venv"));
+  write("venv/h.py","payment retry");
   write("secrets.js","payment retry");
   const args = ["search",env.HOME,"payment retry","--candidates","1"];
   const dry = run(...args,"--dry-run");

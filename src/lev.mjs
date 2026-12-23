@@ -82,7 +82,8 @@ function enqueue(id, params, bytes) {
       ? validateItems(params.arguments)
       : [validate(params.arguments)]);
     if (!plan) checkOutput(items);
-    jobs = plan?.split ? plan.split(items) : planJobs(items, workers.length);
+    const limit = Math.min(workers.length, params.budget?.max_workers ?? workers.length);
+    jobs = plan?.split ? plan.split(items) : planJobs(items, limit);
   } catch (e) {
     return failure(
       id,

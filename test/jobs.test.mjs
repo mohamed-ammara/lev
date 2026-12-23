@@ -284,3 +284,21 @@ test("a paused pool drains both active turns and blocks later slots",async t=>{
   assert.equal(row.failures,0);
   assert.equal(f.turns(),2);
 });
+
+test("stale running heartbeat marks job interrupted even if PID is alive, while paused stays paused", t => {
+  const f = cli(t);
+  const old = Date.now() - 60000;
+  for (const [state, expected, uncertain] of [
+    ["running", "interrupted", true],
+    ["paused", "paused", undefined],
+  ]) {
+    const id = randomUUID(), dir = ".lev/jobs/" + id;
+    mkdirSync(f.path(dir), { recursive: true });
+    f.write(dir + "/state", JSON.stringify({ id, state, pid: process.pid, updated: old }) + "\n");
+    const r = f.run("jobs", "status", id);
+    assert.equal(r.status, 0, r.stderr);
+    const row = JSON.parse(r.stdout);
+    assert.equal(row.state, expected);
+    assert.equal(row.usage_uncertain, uncertain);
+  }
+});

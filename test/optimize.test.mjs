@@ -54,3 +54,15 @@ test("optimization prefers the original on ties and meters all passes together",
   const unmetered = invoke(t, "batch_optimize", args, "no-meter");
   assert.equal(unmetered.structuredContent.trials[0].test.tokens, null);
 });
+
+test("optimization stratifies the 12-example prompt sample across sorted labels", () => {
+  const train = [
+    ...Array.from({ length: 15 }, (_, i) => ({ text: "pos-" + i, expected: "yes" })),
+    ...Array.from({ length: 15 }, (_, i) => ({ text: "neg-" + i, expected: "no" })),
+  ];
+  const seed = prepare({ ...args, train });
+  const sample = JSON.parse(seed.items[0].text);
+  assert.equal(sample.length, 12);
+  assert.equal(sample.filter(r => r.expected === "yes").length, 6);
+  assert.equal(sample.filter(r => r.expected === "no").length, 6);
+});

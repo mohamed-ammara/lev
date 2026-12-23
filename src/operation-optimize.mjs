@@ -19,6 +19,29 @@ function checkSplit(args, name, question) {
   splitJobs(examplesFor(args[name], question, args.choices), 500, false, name);
 }
 
+function sampleTrain(train, limit = 12) {
+  const buckets = new Map();
+  for (const row of train) {
+    if (!buckets.has(row.expected)) buckets.set(row.expected, []);
+    buckets.get(row.expected).push(row);
+  }
+  const picked = [];
+  const cursors = [...buckets.values()].map(rows => ({ rows, next: 0 }));
+  while (picked.length < limit) {
+    let added = false;
+    for (const bucket of cursors) {
+      if (picked.length >= limit) break;
+      if (bucket.next < bucket.rows.length) {
+        const { text, expected } = bucket.rows[bucket.next++];
+        picked.push({ text: text.slice(0, 180).toWellFormed(), expected });
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return picked;
+}
+
 export function prepare(args) {
   fields(args,["question","choices","train","validation","test"]);
   const task = validate({ question:args.question, choices:args.choices, text:"" });
@@ -42,8 +65,7 @@ export function prepare(args) {
     }
     checkSplit(args, name, task.question);
   }
-  const sample = args.train.slice(0,12).map(({text,expected}) =>
-    ({text:text.slice(0,180).toWellFormed(),expected}));
+  const sample = sampleTrain(args.train, 12);
   const seed = structured([JSON.stringify(sample)],{precise:"string",contrastive:"string"},
     "Write two alternative standalone classification questions from the task and labeled examples. Clarify the decision boundary, keep the labels unchanged, avoid copying examples, and stay under 512 characters.",task);
   // Nonnegative integer counters and ratios of counts up to 500 all fit

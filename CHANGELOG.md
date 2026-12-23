@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Promote weighted four-item compact integer choice IDs (`adaptive4w`) to Lev's default batch formatter and scheduler for shared two- and four-choice batches, saving tokens and improving mixed-workload throughput while preserving accuracy.
+- Shard the opt-in disk result cache under `lev-v2` (256 × 256 multi-entry buckets, up to 16 entries per bucket) so large batches no longer self-evict on 16-bit prefix collisions.
+- Respect `budget.max_workers` during batch planning so capped calls do not over-split batches for idle workers.
+- Detect stale `running` job heartbeats (>30 s) in `lev jobs status` even if the OS recycled the dead runner's PID, while leaving `paused` jobs intact.
+- Accept case-insensitive `.csv`/`.jsonl`/`.json` extensions in `lev pipeline`, precheck oversized `dedupe` rows before spending quota, stratify `batch_optimize`'s 12-example prompt sample across labels, and skip unreadable entries and `venv` directories in `lev search`.
+- Trim historical release notes out of `README.md` into `CHANGELOG.md`.
 - Try the optional [Banking77 and Emotion templates](docs/template.md#banking77-and-emotion-examples) to distinguish similar banking intents and classify explicit feeling words.
 - Use `benchmarks/measure.py --confusions` to identify common mistakes and calculate precision and recall per label. Reports use row and choice indices so prompts and label names stay out of the output.
 - Try `LUNA_MAX_WORKERS=sustained` to cap parallelism at 16 workers for repeated large calls. The default remains 10.

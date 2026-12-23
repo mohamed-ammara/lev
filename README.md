@@ -23,84 +23,13 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.11.0
+## What's new
 
-- Run `lev dashboard` to see active calls, daily throughput, token use and background jobs. Set `LUNA_STATS=1` in each CLI or MCP process you want to track. [Dashboard setup and privacy](docs/dashboard.md)
-- Import a completed benchmark with `lev benchmarks import report.json --source colab`. Compare accuracy, speed and tokens per item on the Benchmarks tab.
-- Lev can now retry more connection failures before a turn is submitted. The retry shares the original deadline. Submitted turns are never replayed.
-- [Paired benchmarks](benchmarks/README.md#paired-regression-checks) balance trial order and report wall-clock throughput including setup and waits. Trial spacing affects only the benchmark runner.
+- **Weighted 4-item compact choice IDs (`main`):** Shared 2- and 4-choice batches now use compact 4-item integer ID blocks and weighted worker scheduling (`adaptive4w`), improving throughput by **+16.6%** and cutting tokens by **7.3%** while raising accuracy to **83.63%** on unseen mixed benchmarks.
+- **Dashboard & connection recovery (`v1.11.0`):** Unified loopback `lev dashboard` (live calls, daily throughput, jobs, imported benchmarks via `lev benchmarks import`) and pre-submission Codex connection recovery.
+- **Pipelines, background jobs & 15 MCP tools (`v1.5.0`–`v1.10.0`):** `lev pipeline`, detached `lev jobs`, CLI file workflows (`judge`, `filter`, `template`, `estimate`, `search`, `stats`), private disk cache, per-call budgets, and 15 MCP tools.
 
-## File pipelines and background jobs in v1.10.0
-
-Three new CLI commands let you run and monitor file workflows. The [15 MCP tools](#tools) are unchanged.
-
-- Run `lev pipeline flow.json` to filter, deduplicate, evaluate and rank rows. Start with the [example workflow](docs/pipeline.md) and enable checkpoints to reuse completed judgments.
-- Run `lev jobs submit flow.json` to process the same file in the background. Use the returned ID to [check progress, pause, resume or cancel](docs/jobs.md). Batches already running can still consume tokens.
-- Run `lev dashboard` and open the private URL it prints to monitor job progress and token usage.
-
-## Discovery, adaptive classification and prompt optimization in v1.9.0
-
-Restart Lev and refresh your client's tool list to see all 15 tools. Three new tools help you build and refine a classification task.
-
-- Use [`batch_discover`](docs/discover.md) to find themes in a sample and group the full collection by theme. Save the names as fixed choices if you need comparable results across runs.
-- Use [`batch_adaptive`](docs/adaptive.md) to give uncertain items two extra reviews. If the reviews disagree, Lev returns a null label so you can check the item yourself.
-- Use [`batch_optimize`](docs/optimize.md) to compare your question with generated alternatives on labeled examples. Only the validation winner runs on the held-out test set.
-
-These tools can use several model turns. All passes share one [call budget](#per-call-budgets) and bypass the local result cache.
-
-## Evaluation, extraction and verification in v1.8.0
-
-- Use [`batch_evaluate`](docs/evaluate.md) to check several criteria at once, or [`batch_extract`](docs/extract.md) to turn text into typed records.
-- Use [`batch_verify`](docs/verify.md) to locate a supporting quote in the source. Use [`batch_consensus`](docs/consensus.md) to see how often repeated judgments agree. Each vote consumes a separate model turn per batch.
-- Use [`semantic_diff`](docs/diff.md) to compare two versions of a collection. Lev matches records by ID and sends only edited text pairs to the model.
-
-## File processing and search in v1.7.0
-
-- [Classify a file](#classify-a-file-from-the-cli) with `lev judge` or [keep only matching rows](docs/filter.md) with `lev filter`. Both commands support checkpoints for long runs.
-- Save a [versioned template](docs/template.md) and [estimate usage](docs/estimate.md) before processing a file. Estimates run locally unless you add `--sample`.
-- [Search a project](docs/search.md) with `lev search`. Use `--dry-run` to review the excerpts and relative paths before sharing them with Codex.
-
-Restart Lev and refresh your client's tool list to see `batch_filter` and `semantic_search`. Both tools work on text you supply. Only the CLI reads input files.
-
-## Caching, usage history and budgets in v1.6.0
-
-- Set `LUNA_CACHE_DIR` to a private local directory to [reuse exact results](#result-caching) for up to seven days.
-- Set `LUNA_STATS=1` to [save usage summaries](#local-usage-history). Run `lev stats today` to see completed items, failures and token counts.
-- Add `"budget":{"max_workers":2,"max_duration_seconds":120}` to any tool's arguments to [limit one call](#per-call-budgets). You can also set a soft token threshold with `max_tokens`.
-
-All three features are optional. Restart Lev and refresh your client's tool list to see the new argument. Existing calls need no changes.
-
-## Batch validation and CLI fixes in v1.5.1
-
-`lev doctor` and `lev setup` now exit after reporting a temporary workspace cleanup failure, even when an assistant captures stderr. The three new batch tools identify invalid texts by index. Large deduplication calls can return a queue-full error sooner because Lev reserves space for every comparison.
-
-## Batch tools in v1.5.0
-
-Three new [batch tools](#tools) let you score tickets by urgency, rank search results by relevance or group reports of the same issue. Restart Lev and refresh your client's tool list. Existing `judge` and `batch_judge` calls need no changes.
-
-## Usage reporting in v1.4.3
-
-Lev keeps answering MCP calls even when a client stops reading stderr. Token usage and sanitized batch failures remain enabled by default. If Codex reports usage for a turn that fails or returns an invalid answer, Lev marks that usage record with `"failed": true`. A separate `batch_failure` describes the failure.
-
-To keep a complete log, continuously read stderr or redirect it to a file. For pipes, Lev starts one extra Node process on the first report. If the reader falls behind, Lev bounds the queue and reports the number of discarded records in `meter_dropped` when writing resumes. At shutdown Lev allows up to five seconds for a helper still starting, then one second to finish writing. Unwritten records can be lost.
-
-To disable both reports, set `LUNA_METER=0` in the server environment and restart Lev. Running `lev setup` with that setting now includes it in the generated client entry.
-
-## Worker recovery in v1.4.1
-
-Lev can replace one worker per call if it fails during startup, before sending the classification text. It never resubmits a turn. When Codex supplies the details, Lev distinguishes rate limits, usage limits, service overload and connection problems. The [measurement script](benchmarks/README.md#diagnosing-failed-trials) now records failed trials and identifies affected batches.
-
-## Task grouping in v1.4.0
-
-When you ask the same question about many texts, Lev can send the question and choices once per worker batch. Use the same question wording and choice order for the same task. You can still interleave different tasks in one `batch_judge` call. Each text gets its own label, and Lev returns labels in your original order. No configuration changes are required.
-
-In our [Colab comparison](#colab-results), Lev used **41.5% fewer total tokens** on a balanced public sample and **32.8% fewer** on an uneven sample. Unique questions used the same number of tokens as before. Grouping changes which texts share context, so check accuracy and latency on your own data.
-
-## Changes in v1.3.0
-
-Lev asks Codex to leave out environment and permission messages and disables two unused tool features. In our [v1.3.0 Colab comparison](#earlier-v130-comparison), these settings saved about **420 input tokens per worker batch**. The savings per item were largest in smaller batches.
-
-`lev doctor` and `lev setup` now warn about global Codex instructions that can change labels or add tokens. If you want Lev to stop before using a profile with those files, set `LUNA_REQUIRE_CLEAN_PROFILE=1` in your MCP server's environment. Existing configurations keep working without this setting.
+See [CHANGELOG.md](CHANGELOG.md) for the complete release history.
 
 ## Classify a file from the CLI
 
@@ -464,7 +393,7 @@ Fully cached batches count as completed work with zero tokens in usage history a
 
 Set `LUNA_CACHE_DIR` to a trusted, private absolute directory and restart Lev to reuse results across calls and restarts. Only exact matches on text, question, ordered choices, Lev version, model, effort, profile path and configured tier qualify. Hits skip inference and emit no token record. Misses share a batch with other misses, so model context and answers can differ from an uncached run. Identical misses within a worker batch are evaluated once.
 
-Lev stores a digest, choice index and timestamp in up to 65,536 slots under `lev-v1`. Collisions evict older entries. Entries expire after seven days and can remain on disk until replaced. Digests can reveal predictable inputs through guessing. Keep the directory private and separate by account. Clear it after changing login, profile instructions or model settings. Stop Lev and remove the dedicated `lev-v1` subdirectory to purge it. On Windows use a drive-qualified path. Unset the variable for fresh judgments. The live benchmark runners disable the local result cache.
+Lev stores digests, choice indices and timestamps in sharded multi-entry buckets under `lev-v2` (256 subdirectories × 256 buckets, up to 16 recent entries per bucket) to avoid prefix-collision self-eviction on large batches. Entries expire after seven days and can remain on disk until replaced. Digests can reveal predictable inputs through guessing. Keep the directory private and separate by account. Clear it after changing login, profile instructions or model settings. Stop Lev and remove the dedicated `lev-v2` subdirectory to purge it. On Windows use a drive-qualified path. Unset the variable for fresh judgments. The live benchmark runners disable the local result cache.
 
 ## Local usage history
 

@@ -65,7 +65,9 @@ function alive(pid) {
 }
 export async function status(id) {
   const row = await read(id,"state");
-  if (["running","paused"].includes(row.state) && !alive(row.pid)) {
+  // Running jobs emit a 1s heartbeat; stale updates catch dead runners even if the OS recycled their PID.
+  const stale = row.state==="running" && Number.isFinite(row.updated) && Date.now()-row.updated>30000;
+  if ((["running","paused"].includes(row.state) && !alive(row.pid)) || stale) {
     row.state="interrupted";
     // Preserve uncertainty across cancellation without guessing a turn count.
     row.usage_uncertain=true;

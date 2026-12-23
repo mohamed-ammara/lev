@@ -92,3 +92,23 @@ test("a final over-budget turn is returned and cached input is counted only once
   });
   assert.deepEqual(labels, ["yes", "yes"]);
 });
+
+test("max_workers caps batch planning instead of over-splitting for idle workers", t => {
+  const env = isolated(t);
+  mockDesktop(env.HOME);
+  env.FAKE_CODEX = "ok";
+  env.LUNA_MAX_WORKERS = "10";
+  const commands = [{
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: "batch_judge",
+      arguments: { budget: { max_workers: 2 }, items: Array(100).fill(item) },
+    },
+  }];
+  const r = spawnSync(process.execPath, ["--import", "./test/mock-codex.mjs", "src/lev.mjs"],
+    { cwd, env, timeout: 12000, encoding: "utf8",
+      input: handshake + commands.map(c => JSON.stringify({ jsonrpc: "2.0", ...c }) + "\n").join("") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stderr.match(/"input_tokens":/g) || []).length, 2);
+});

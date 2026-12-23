@@ -50,3 +50,29 @@ test("cache rejects ambiguous paths before starting workers", () => {
   for (const path of paths)
     assert.throws(() => cachedWorker({}, path), /absolute local path/);
 });
+
+test("sharded multi-entry buckets retain colliding prefixes without self-eviction", async t => {
+  const { HOME } = isolated(t);
+  const { cacheKey } = await import("../src/result-cache.mjs");
+  const config = { home: HOME };
+  // Find two distinct texts sharing the same 16-bit prefix (first 4 hex chars).
+  const seen = new Map();
+  let pair;
+  for (let i = 0; !pair; i++) {
+    const text = "item-" + i;
+    const prefix = cacheKey({ question: "Q?", choices: ["yes", "no"], text }, config).slice(0, 4);
+    if (seen.has(prefix)) pair = [seen.get(prefix), text];
+    else seen.set(prefix, text);
+  }
+  let turns = 0;
+  const worker = cachedWorker({
+    async run(items) {
+      turns++;
+      return JSON.stringify(items.map((item, i) => item.choices[i % 2]));
+    },
+  }, join(HOME, "cache"));
+  const mk = text => ({ question: "Q?", choices: ["yes", "no"], text });
+  assert.equal(await worker.run(pair.map(mk), undefined, config), '["yes","no"]');
+  assert.equal(await worker.run(pair.map(mk), undefined, config), '["yes","no"]');
+  assert.equal(turns, 1);
+});

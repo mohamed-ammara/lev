@@ -20,7 +20,8 @@ export function workflow(data, base) {
   fields(data,["name","source","column","steps","output","checkpoint","max_tokens"]);
   const {source,output,column,steps,checkpoint,max_tokens} = data;
   if (![source,output,column].every(s=>typeof s === "string" && s.trim()) ||
-      ![".csv",".jsonl",".json"].includes(extname(source)) || extname(output)!==".jsonl" ||
+      ![".csv",".jsonl",".json"].includes(extname(source).toLowerCase()) ||
+      extname(output).toLowerCase()!==".jsonl" ||
       !Array.isArray(steps) || !steps.length || steps.length>12 ||
       (checkpoint !== undefined && (typeof checkpoint !== "string" || !checkpoint.trim())) ||
       (max_tokens !== undefined && (!Number.isSafeInteger(max_tokens) || max_tokens < 1))) invalid();
@@ -172,7 +173,8 @@ export async function execute(flow,ctx,control=async()=>{}) {
   }
   try {
     if (last.op==="rank") spool=await open(temp+".rank","wx+",0o600);
-    const format = extname(source);
+    const format = extname(source).toLowerCase();
+    const hasDedupe = stages.some(step => step.op === "dedupe");
     let header, batch=[], bytes=0;
     for await (let row of rows(source,format)) {
       if (format===".csv") {
@@ -187,6 +189,8 @@ export async function execute(flow,ctx,control=async()=>{}) {
       }
       if (!row || typeof row!=="object" || Array.isArray(row) || !Object.hasOwn(row,column)) invalid();
       validate({question:"?",text:row[column]});
+      if (hasDedupe && JSON.stringify(row[column]).length > 16382)
+        throw Error("Dedupe texts must fit two per 32768-character comparison");
       batch.push({index:tally.rows+batch.length,row,evaluation:{}});
       bytes+=Buffer.byteLength(JSON.stringify(row));
       if (batch.length>=250 || bytes>=4194304) {

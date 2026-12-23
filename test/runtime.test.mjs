@@ -1437,13 +1437,14 @@ test("cache write failures warn once without exposing the directory or dropping 
 test("persistent cache skips repeated turns and tolerates damaged records", (t) => {
   const { env, root, run } = fixture(t);
   env.LUNA_CACHE_DIR = join(root, "cache");
-  const dir = join(env.LUNA_CACHE_DIR, "lev-v1");
+  const dir = join(env.LUNA_CACHE_DIR, "lev-v2");
   const request = call(1, "private sample");
   assert.match(run([request]).stderr, /input_tokens/);
   const hit = run([request]);
   assert.equal(hit.out[0].result.structuredContent.label, "yes");
   assert.equal(hit.stderr, "");
-  const file = join(dir, readdirSync(dir)[0]);
+  const sub = join(dir, readdirSync(dir)[0]);
+  const file = join(sub, readdirSync(sub)[0]);
   assert.doesNotMatch(readFileSync(file, "utf8"), /private sample|deadline|yes/);
   for (const broken of ["{", "null"]) {
     writeFileSync(file, broken);

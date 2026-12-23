@@ -7,33 +7,56 @@ import { logRecord } from "./meter.mjs";
 import { version } from "./version.mjs";
 
 const lifetime = 7 * 86400000;
+const bucketLimit = 16;
 let warned = false;
 function warn() {
   if (!warned) logRecord("Lev: cache unavailable. Continuing without it.");
   warned = true;
 }
 
-// One slot per 16-bit prefix bounds disk use. Check the entire digest on read.
-// Store the choice index so even user-supplied labels stay out of the file.
-async function lookup(dir, key, choices) {
-  const file = join(dir, key.slice(0, 4) + ".json");
+// Shard into 256 subdirectories of 256 multi-entry buckets (16 entries/bucket)
+// so large batches do not self-evict on 16-bit prefix collisions or flood one
+// directory. Store choice indices so user-supplied labels stay out of disk files.
+function slotPath(dir, key) {
+  return { sub: join(dir, key.slice(0, 2)), file: join(dir, key.slice(0, 2), key.slice(2, 4) + ".json") };
+}
+
+async function readBucket(file) {
   try {
-    const entry = JSON.parse(await readFile(file, "utf8"));
-    if (entry?.key !== key || !Number.isSafeInteger(entry.time)) return;
-    const age = Date.now() - entry.time;
-    if (age >= 0 && age < lifetime && Number.isInteger(entry.index) &&
-        entry.index >= 0 && entry.index < choices.length)
-      return choices[entry.index];
+    const data = JSON.parse(await readFile(file, "utf8"));
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
   } catch (e) {
     if (e.code !== "ENOENT" && !(e instanceof SyntaxError)) warn();
+    return {};
   }
 }
 
+async function lookup(dir, key, choices) {
+  const { file } = slotPath(dir, key);
+  const bucket = await readBucket(file);
+  const entry = Object.hasOwn(bucket, key) ? bucket[key] : undefined;
+  if (!entry || !Number.isSafeInteger(entry.time)) return;
+  const age = Date.now() - entry.time;
+  if (age >= 0 && age < lifetime && Number.isInteger(entry.index) &&
+      entry.index >= 0 && entry.index < choices.length)
+    return choices[entry.index];
+}
+
 async function save(dir, key, index) {
-  const file = join(dir, key.slice(0, 4) + ".json");
+  const { sub, file } = slotPath(dir, key);
   const temp = file + "." + randomUUID();
   try {
-    await writeFile(temp, JSON.stringify({ key, index, time: Date.now() }),
+    await mkdir(sub, { recursive: true, mode: 0o700 });
+    const now = Date.now();
+    const bucket = await readBucket(file);
+    const valid = Object.entries(bucket)
+      .filter(([k, e]) => k !== key && /^[a-f0-9]{64}$/.test(k) &&
+        e && Number.isSafeInteger(e.time) && Number.isInteger(e.index) && e.index >= 0 &&
+        now - e.time >= 0 && now - e.time < lifetime)
+      .sort((a, b) => b[1].time - a[1].time)
+      .slice(0, bucketLimit - 1);
+    valid.unshift([key, { index, time: now }]);
+    await writeFile(temp, JSON.stringify(Object.fromEntries(valid)),
       { flag: "wx", mode: 0o600 });
     await rename(temp, file);
   } catch {
@@ -57,7 +80,7 @@ export function validateCacheDir(root) {
 // must neither create the cache directory nor populate any slots.
 export async function cachePlan(items, config, root, signal) {
   validateCacheDir(root);
-  const dir = join(root, "lev-v1");
+  const dir = join(root, "lev-v2");
   const keys = items.map(item => cacheKey(item, config));
   const labels = new Map();
   const misses = new Map();
@@ -76,7 +99,7 @@ export async function cachePlan(items, config, root, signal) {
 export function cachedWorker(worker, root) {
   if (!root) return worker;
   validateCacheDir(root);
-  const dir = join(root, "lev-v1");
+  const dir = join(root, "lev-v2");
   return {
     close: () => worker.close(),
     async run(items, meter, config = settings(), signal, attempt) {
