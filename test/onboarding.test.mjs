@@ -651,6 +651,10 @@ test("setup propagates a worker cap independently of the service tier", (t) => {
     run("doctor", "", { LUNA_MAX_WORKERS: "maximum" }).stdout,
     /Worker limit  50/,
   );
+  assert.match(
+    run("doctor", "", { LUNA_MAX_WORKERS: "sustained" }).stdout,
+    /Worker limit  16/,
+  );
 });
 
 test("invalid worker settings leave help usable and diagnostics private", (t) => {

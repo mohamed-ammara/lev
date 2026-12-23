@@ -1,4 +1,4 @@
-"""Measure a live MCP call after discovery. Requires Python 3.11+ and psutil."""
+"""Measure one or more live MCP calls on one server. Requires Python 3.11+ and psutil."""
 import argparse
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+from statistics import median, stdev
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import time
 import psutil
 
 
-def sample(root):
+def sample(root, observed=None):
     rss = private = workers = 0
     complete = True
     try:
@@ -27,7 +28,10 @@ def sample(root):
     for proc in [root, *children]:
         try:
             info = proc.memory_full_info()
-            workers += proc.name().lower() in ("codex", "codex.exe")
+            if proc.name().lower() in ("codex", "codex.exe"):
+                workers += 1
+                if observed is not None:
+                    observed.add(proc.pid)
             rss += info.rss
             private += info.uss
         except psutil.NoSuchProcess:
@@ -167,7 +171,7 @@ def deadline(server, seconds, stage):
             raise TrialError(f"{stage}: timed out after {seconds:g} seconds") from None
 
 
-def measure(server, workload, interval, discovery_timeout=30, call_timeout=None, *, score=None):
+def measure(server, workload, interval, discovery_timeout=30, call_timeout=None, *, score=None, calls=1):
     def send(method, params, number=None, frame=None):
         if frame is None:
             message = dict(jsonrpc="2.0", method=method, params=params)
@@ -183,8 +187,8 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None,
             raise TrialError(f"{method}: Lev pipe failed") from None
 
     with deadline(server, discovery_timeout, "discovery"):
-        send("initialize", dict(protocolVersion="2025-11-25", capabilities={},
-                                clientInfo=dict(name="measure", version="1")), 0)
+        hello = send("initialize", dict(protocolVersion="2025-11-25", capabilities={},
+                                       clientInfo=dict(name="measure", version="1")), 0)
         send("notifications/initialized", {})
         tools = send("tools/list", {}, 2).get("tools")
     try:
@@ -208,42 +212,58 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None,
     peaks = (0, 0, 0)
     complete = True
     stop = threading.Event()
+    observed = set()
 
     def monitor():
         nonlocal samples, peaks, complete
         while True:
-            reading = sample(root)
+            reading = sample(root, observed)
             peaks = tuple(max(a, b) for a, b in zip(peaks, reading[:3]))
             complete &= reading[3]
             samples += 1
             if stop.wait(interval):
                 break
 
+    # Preserve the Node planner's exact wire encoding. Only the top-level
+    # request ID changes. Discovery already used IDs 0 and 2.
+    prefix, separator, suffix = workload["frame"].partition('"id":1')
+    if calls > 1 and not separator:
+        raise TrialError("Unexpected request frame")
+    series = []
+    scores = {}
     with ThreadPoolExecutor(max_workers=1) as pool:
         task = pool.submit(monitor)
         error = None
         start = time.perf_counter()
         try:
-            with deadline(server, call_timeout, "tools/call"):
-                result = send("tools/call", None, 1, workload["frame"])
+            for i in range(calls):
+                number = i + 2 if i else 1
+                frame = prefix + f'"id":{number}' + suffix if i else workload["frame"]
+                began = time.perf_counter() if i else start
+                with deadline(server, call_timeout, "tools/call"):
+                    result = send("tools/call", None, number, frame)
+                end = time.perf_counter()
+                content = result.get("structuredContent")
+                labels = content.get("labels") if isinstance(content, dict) else None
+                if (not isinstance(labels, list) or len(labels) != len(expected)
+                        or not all(isinstance(label, str) for label in labels)):
+                    raise TrialError("tools/call: invalid label list")
+                correct = sum(label == target for label, target in zip(labels, expected, strict=True))
+                series.append(dict(start_seconds=began-start, seconds=end-began, correct=correct))
+                if score is not None:
+                    scores = score(labels)
         except TrialError as exc:
             error = str(exc)
+            end = time.perf_counter()
         finally:
-            elapsed = time.perf_counter() - start
             stop.set()
             task.result()
-    correct = None
-    scores = {}
-    if not error:
-        content = result.get("structuredContent")
-        labels = content.get("labels") if isinstance(content, dict) else None
-        if (not isinstance(labels, list) or len(labels) != len(expected)
-                or not all(isinstance(label, str) for label in labels)):
-            error = "tools/call: invalid label list"
-        else:
-            correct = sum(label == target for label, target in zip(labels, expected, strict=True))
-            if score is not None:
-                scores = score(labels)
+    elapsed = end - start
+    correct = None if error else sum(row["correct"] for row in series)
+    if calls > 1:
+        scores = dict(calls_requested=calls, calls_completed=len(series), call_results=series,
+                      items_per_call=len(expected), distinct_codex_processes=len(observed),
+                      lev_version=hello.get("serverInfo", {}).get("version"))
     # A timeout can close stdout before poll() observes the killed process.
     # Only a completed, validated call has a retained-memory measurement.
     if error is None and server.poll() is None:
@@ -251,7 +271,7 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None,
         retained = sample(root)
     else:
         retained = (None, None, 0, False)
-    return dict(items=len(expected), seconds=elapsed, correct=correct, error=error, **scores,
+    return dict(items=len(expected)*calls, seconds=elapsed, correct=correct, error=error, **scores,
                 sampling_complete=idle[3] and retained[3] and complete,
                 limit=limit,
                 observed_codex_processes=peaks[2],
@@ -272,27 +292,53 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--live", required=True, action="store_true", help="consume Codex usage")
+    parser.add_argument("--calls", type=int, default=1,
+                        help="repeat the dataset back to back on one server (1–100, default 1)")
     parser.add_argument("--cpus", help="Linux taskset CPU list, e.g. 0,1")
     parser.add_argument("--discovery-timeout", type=seconds, default=30,
                         help="seconds for initialization and tool discovery (default 30)")
     parser.add_argument("--call-timeout", type=seconds,
                         help="seconds for the full tool call (default scales with worker waves)")
     args = parser.parse_args()
+    if not 1 <= args.calls <= 100:
+        parser.error("Choose between 1 and 100 calls")
     raw = args.dataset.read_bytes()
     try:
         workload = plan(raw)
     except ValueError as error:
         parser.error(str(error))
     report = trial(workload, cpus=args.cpus, discovery_timeout=args.discovery_timeout,
-                   call_timeout=args.call_timeout)
+                   call_timeout=args.call_timeout, calls=args.calls)
     report.update(sha256=hashlib.sha256(raw).hexdigest())
     print(json.dumps(report, indent=2))
     if report["error"]:
         sys.exit(report["error"])
+    if args.calls > 1 and not report["meteringComplete"]:
+        sys.exit("Incomplete metering")
+
+
+def summarize_series(report, calls):
+    """Keep the slowest call visible even when the median hardly changes."""
+    report.update(calls_requested=calls, calls_completed=report.get("calls_completed", 0),
+                  sustained_items_per_second=None, warm_items_per_second=None, latency=None)
+    if not report["meteringComplete"]:
+        return
+    durations = [row["seconds"] for row in report["call_results"]]
+    worst = max(durations)
+    report["latency"] = dict(median_seconds=median(durations), max_seconds=worst,
+                            slowest_call=durations.index(worst) + 1, stdev_seconds=stdev(durations))
+    # Include every inter-call gap, even between cold and warm calls.
+    report["sustained_items_per_second"] = report["items"] / report["seconds"]
+    report["warm_items_per_second"] = ((report["items"] - report["items_per_call"])
+                                       / (report["seconds"] - durations[0]))
 
 
 def trial(workload, *, cwd=None, env=None, cpus=None, discovery_timeout=30,
-          call_timeout=None, score=None):
+          call_timeout=None, score=None, calls=1):
+    if type(calls) is not int or not 1 <= calls <= 100:
+        raise ValueError("Choose between 1 and 100 calls")
+    if calls != 1 and score is not None:
+        raise ValueError("Group scoring requires one call")
     command = ["node", "src/lev.mjs"]
     if cpus:
         command = ["taskset", "-c", cpus, *command]
@@ -310,10 +356,10 @@ def trial(workload, *, cwd=None, env=None, cpus=None, discovery_timeout=30,
         shutdown_error = None
         try:
             report = measure(server, workload, 0.25 if cpus else 0.05,
-                             discovery_timeout, call_timeout, score=score)
+                             discovery_timeout, call_timeout, score=score, calls=calls)
         except TrialError as exc:
             # Discovery failed before the measured tools/call interval began.
-            report = dict(items=len(workload["expected"]), seconds=None, correct=None,
+            report = dict(items=len(workload["expected"])*calls, seconds=None, correct=None,
                           sampling_complete=False, error=str(exc))
         finally:
             try:
@@ -329,8 +375,10 @@ def trial(workload, *, cwd=None, env=None, cpus=None, discovery_timeout=30,
         if (shutdown_error or server.returncode) and not report["error"]:
             report.update(error=shutdown_error or "Lev exited unsuccessfully.", correct=None)
         log.seek(0)
-        report.update(metering(log, workload["batches"], workload["publicMessages"],
+        report.update(metering(log, workload["batches"]*calls, workload["publicMessages"],
                                failed=report["error"] is not None))
+        if calls > 1:
+            summarize_series(report, calls)
     return report
 
 

@@ -2,7 +2,7 @@ import { track } from "./stats.mjs";
 import { limitWorkers } from "./budget.mjs";
 import { EncodedInputError } from "./limits.mjs";
 
-const profiles = { standard: 10, fast: 20, turbo: 30, maximum: 50 };
+const profiles = { standard: 10, sustained: 16, fast: 20, turbo: 30, maximum: 50 };
 
 export function workerLimit(value = "standard") {
   if (typeof value === "string" && Object.hasOwn(profiles, value))
@@ -14,7 +14,7 @@ export function workerLimit(value = "standard") {
   )
     return Number(value);
   throw Error(
-    "Set LUNA_MAX_WORKERS to an integer from 1 to 50 or standard, fast, turbo, maximum.",
+    "Set LUNA_MAX_WORKERS to an integer from 1 to 50 or standard, sustained, fast, turbo, maximum.",
   );
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Try `LUNA_MAX_WORKERS=sustained` to cap parallelism at 16 workers for repeated large calls. The default remains 10.
+- Measure consecutive calls on one server with `benchmarks/measure.py --calls N`. Reports include the slowest call, median latency, sample standard deviation and warm throughput.
+
 ## 1.11.0 - 2026-12-23
 
 - View live activity, daily throughput, token use, background jobs and benchmark comparisons in `lev dashboard`. Call tracking remains opt-in with `LUNA_STATS=1`. Use `lev benchmarks import report.json` to add a saved benchmark.

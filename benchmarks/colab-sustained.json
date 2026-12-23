@@ -1,0 +1,118 @@
+{
+  "date": "2026-12-23",
+  "base_commit": "8d7a7a9150ba342dfd9ebb8bbf084c611d45fda6",
+  "versions": {
+    "node": "24.24.0",
+    "codex": "0.180.0"
+  },
+  "model": "gpt-6-luna",
+  "reasoning": "low",
+  "tier": "standard",
+  "public_sha256": "998d95fa7b1232c4649f511e5e58ce5c1156f93a44b4ee85e3bca39f6edd3000",
+  "items_per_call": 1000,
+  "results": [
+    {
+      "vm": 1,
+      "workers": 30,
+      "calls": 6,
+      "seconds": 96.735344,
+      "metered_batches": 180,
+      "metering_complete": true,
+      "observed_codex_processes": 30,
+      "distinct_codex_processes": 30,
+      "batch_failures": 0,
+      "correct": 4824,
+      "input_tokens": 287418,
+      "cached_input_tokens": 10240,
+      "output_tokens": 38079,
+      "call_seconds": [13.09794, 11.574085, 19.071743, 30.753738, 10.164469, 12.069473],
+      "call_correct": [803, 806, 804, 803, 803, 805],
+      "trace_seconds": {
+        "last_submission": [2.10071, 0.65428, 0.54137, 0.51784, 0.50781, 0.49922],
+        "median_wait_for_message": [1.35419, 1.57545, 9.81414, 19.04397, 1.43014, 1.54222],
+        "last_worker_wait_for_message": [8.05039, 7.53671, 15.43744, 26.88336, 6.22952, 8.32961],
+        "last_worker_message_to_completion": [3.58091, 3.66236, 3.34993, 3.51826, 3.73269, 3.54741]
+      }
+    },
+    {
+      "vm": 1,
+      "workers": 16,
+      "calls": 6,
+      "seconds": 97.272465,
+      "metered_batches": 96,
+      "metering_complete": true,
+      "observed_codex_processes": 16,
+      "distinct_codex_processes": 16,
+      "batch_failures": 0,
+      "correct": 4806,
+      "input_tokens": 261588,
+      "cached_input_tokens": 10112,
+      "output_tokens": 37468,
+      "call_seconds": [19.799085, 13.570622, 18.404508, 18.586087, 13.264232, 13.64398],
+      "call_correct": [804, 805, 796, 801, 796, 804],
+      "trace_seconds": {
+        "last_submission": [1.74911, 0.29908, 0.23, 0.21007, 0.29844, 0.26002],
+        "median_wait_for_message": [1.42799, 1.54315, 1.50653, 3.3523, 1.50031, 1.4941],
+        "last_worker_wait_for_message": [11.33968, 6.31186, 11.3171, 11.50476, 5.91257, 6.42124],
+        "last_worker_message_to_completion": [6.99424, 7.18725, 6.95421, 7.00805, 7.24319, 7.13441]
+      }
+    },
+    {
+      "vm": 2,
+      "workers": 20,
+      "calls": 6,
+      "seconds": 91.787044,
+      "metered_batches": 120,
+      "metering_complete": true,
+      "observed_codex_processes": 20,
+      "distinct_codex_processes": 20,
+      "batch_failures": 0,
+      "correct": 4826,
+      "input_tokens": 268422,
+      "cached_input_tokens": 6784,
+      "output_tokens": 40423,
+      "call_seconds": [15.911865, 13.102246, 10.291013, 20.091597, 15.599095, 16.788684],
+      "call_correct": [805, 802, 804, 807, 805, 803],
+      "trace_seconds": {
+        "last_submission": [1.0667, 0.26552, 0.29062, 0.33028, 0.25416, 0.24657],
+        "median_wait_for_message": [1.16234, 0.99938, 1.06012, 8.60107, 3.04516, 1.06529],
+        "last_worker_wait_for_message": [9.4031, 7.53216, 4.49192, 14.25534, 10.04937, 11.16276],
+        "last_worker_message_to_completion": [5.79287, 5.49078, 5.73227, 5.75541, 5.4888, 5.56529]
+      }
+    },
+    {
+      "vm": 3,
+      "workers": 16,
+      "calls": 10,
+      "seconds": 188.682553,
+      "metered_batches": 160,
+      "metering_complete": true,
+      "observed_codex_processes": 16,
+      "distinct_codex_processes": 16,
+      "batch_failures": 0,
+      "correct": 8043,
+      "input_tokens": 435980,
+      "cached_input_tokens": 67968,
+      "output_tokens": 64093,
+      "call_seconds": [16.539355, 18.680484, 13.109056, 25.795576, 19.143824, 17.988078, 17.493244, 22.845595, 19.119329, 17.962353],
+      "call_correct": [800, 801, 806, 806, 812, 804, 805, 802, 805, 802]
+    },
+    {
+      "vm": 4,
+      "workers": 14,
+      "calls": 10,
+      "seconds": 210.189732,
+      "metered_batches": 140,
+      "metering_complete": true,
+      "observed_codex_processes": 14,
+      "distinct_codex_processes": 15,
+      "batch_failures": 0,
+      "correct": 8040,
+      "input_tokens": 433550,
+      "cached_input_tokens": 15232,
+      "output_tokens": 63035,
+      "call_seconds": [19.69722, 18.499291, 17.547708, 13.002973, 55.424855, 18.167623, 18.535076, 12.667252, 18.568149, 18.074845],
+      "call_correct": [800, 800, 807, 802, 808, 803, 808, 801, 800, 811]
+    }
+  ]
+}

@@ -136,8 +136,73 @@ class MeasurementTests(unittest.TestCase):
         self.assertFalse(interrupted["sampling_complete"])
         self.assertIsNone(interrupted["retained_private_MiB"])
 
+    def test_back_to_back_calls_on_one_lev_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fake = home / ("app/resources/codex.exe" if os.name == "nt" else "codex")
+            fake.parent.mkdir(exist_ok=True, parents=True)
+            fake.touch(mode=0o755)
+            data = home / "sample.json"
+            data.write_text(json.dumps([dict(question="private-question", text="ok", expected="yes")]))
+            env = dict(os.environ, USERPROFILE=tmp, HOME=tmp, CODEX_HOME="",
+                       LUNA_REQUIRE_CLEAN_PROFILE="0", LUNA_MAX_WORKERS="1", LUNA_STATS="1",
+                       NODE_OPTIONS="--import=./test/mock-codex.mjs", FAKE_CODEX="ok")
+            proc = subprocess.run([sys.executable, "-B", "benchmarks/measure.py", str(data),
+                                   "--live", "--calls", "3"], env=env, timeout=30, capture_output=True)
+            missing = subprocess.run(proc.args, env=dict(env, FAKE_CODEX="no-meter"),
+                                     timeout=30, capture_output=True)
+            self.assertFalse((home / ".lev/usage.jsonl").exists())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn(b"private-question", proc.stdout)
+        report = json.loads(proc.stdout)
+        self.assertEqual((report["calls_completed"], report["items"], report["correct"]), (3, 3, 3))
+        self.assertEqual(report["metered_batches"], 3)
+        self.assertEqual(report["input_tokens"], 57)
+        first, second, last = report["call_results"]
+        self.assertEqual(first["start_seconds"], 0)
+        self.assertGreaterEqual(second["start_seconds"], first["seconds"])
+        total = last["start_seconds"] + last["seconds"]
+        self.assertAlmostEqual(report["sustained_items_per_second"], 3/total)
+        self.assertAlmostEqual(report["warm_items_per_second"], 2/(total-first["seconds"]))
+        self.assertEqual(missing.returncode, 1)
+        partial = json.loads(missing.stdout)
+        self.assertEqual(partial["calls_completed"], 3)
+        self.assertFalse(partial["meteringComplete"])
+        self.assertIsNone(partial["sustained_items_per_second"])
+        self.assertIsNone(partial["warm_items_per_second"])
+        self.assertIsNone(partial["latency"])
+
+    def test_slow_calls_remain_visible_and_gaps_count_toward_throughput(self):
+        report = dict(meteringComplete=True, calls_completed=4, items_per_call=1000,
+                      items=4000, seconds=69, call_results=[dict(seconds=n) for n in (12, 11, 29, 14)])
+        measure.summarize_series(report, 4)
+        self.assertEqual(report["latency"]["median_seconds"], 13)
+        self.assertEqual(report["latency"]["max_seconds"], 29)
+        self.assertEqual(report["latency"]["slowest_call"], 3)
+        self.assertGreater(report["latency"]["stdev_seconds"], 8)
+        self.assertAlmostEqual(report["sustained_items_per_second"], 4000/69)
+        self.assertAlmostEqual(report["warm_items_per_second"], 3000/57)
+
+    @patch.object(measure.time, "sleep")
+    @patch.object(measure, "sample", return_value=(1, 2, 3, True))
+    def test_series_rejects_stale_replies_and_keeps_prior_timings(self, sample, sleep):
+        replies = [{"id": 0, "result": {}}, {"id": 2, "result": {"tools": [
+            {"name": "batch_judge", "description": "Worker limit: 10."}]}}] + [
+            {"id": 1, "result": {"structuredContent": {"labels": ["yes"]}}}] * 2
+        server = SimpleNamespace(pid=os.getpid(), stdin=io.BytesIO(), poll=lambda: None,
+                                 stdout=io.BytesIO(b"".join(json.dumps(r).encode()+b"\n" for r in replies)))
+        frame = '{"jsonrpc":"2.0","id":1,"params":{"id":1}}'
+        report = measure.measure(server, dict(expected=["yes"], frame=frame), 0.05, calls=4)
+        sent = [json.loads(x) for x in server.stdin.getvalue().splitlines()[3:]]
+        self.assertEqual([s["id"] for s in sent], [1, 3])
+        self.assertEqual(sent[0]["params"], sent[1]["params"])
+        self.assertEqual(report["calls_completed"], 1)
+        self.assertIn("unexpected response ID", report["error"])
+        self.assertIsNone(report["correct"])
+
     def test_live_flag_and_timeouts_are_checked_before_planning(self):
-        for args in [["--l"], ["--liv"], ["--live", "--discovery-timeout", "0"],
+        for args in [["--l"], ["--liv"], ["--live", "--calls", "0"], ["--live", "--calls", "101"],
+                     ["--live", "--discovery-timeout", "0"],
                      ["--live", "--call-timeout", "nan"], ["--live", "--call-timeout", "inf"]]:
             with self.subTest(args=args), patch.object(measure, "plan") as plan, \
                     patch.object(sys, "argv", ["measure", "examples/questions.json", *args]), \

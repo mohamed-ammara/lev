@@ -243,6 +243,55 @@ Starting in v1.4.3, `metered_batches` includes failed turns with valid usage. Th
 
 Each entry in `batch_failures` gives the public reason, one-based batch number and worker slot, attempt number, phase, milliseconds since the batch started and whether Lev initiated a replacement. A slot can host different processes. A recovered attempt appears here even on success. Failures outside workers can leave this list empty. The helper never copies raw Codex stderr or classification inputs into these records.
 
+## Sustained throughput on one server
+
+Add `--calls N` to send the same public sample 1–100 times in sequence. Each call consumes account usage. For example, this command sends 6,000 judgments when the dataset contains 1,000 rows.
+
+```sh
+LUNA_MAX_WORKERS=30 python benchmarks/measure.py local/public.json --live --calls 6
+```
+
+Use a dedicated run window without other traffic on the account. The runner initializes one Lev server, selects Standard, disables Lev's disk cache and usage history, and lets the server reuse its worker pool. It sends the next request after checking the previous answer, without a deliberate pause. Only the JSON-RPC ID changes. Service-side caching can still occur. Repeated scores measure consistency on the same examples.
+
+For two or more calls the report includes the following fields.
+
+- `call_results` gives the start offset, duration and correct count of each completed call. The first call includes worker startup. Discovery, the initial idle sample and final memory check fall outside the measured interval.
+- `latency` reports the median, maximum and sample standard deviation in seconds across all calls, including the first. `slowest_call` is the one-based position of the first maximum. An incomplete run leaves this summary null.
+- `sustained_items_per_second` divides all judgments by elapsed time from the first request to the last response. `warm_items_per_second` excludes the first call and measures from its response to the final response. Both rates include inter-call gaps.
+- `distinct_codex_processes` counts different Codex process IDs observed across samples. `observed_codex_processes` is the largest simultaneous count. Short-lived processes can escape sampling. Neither count proves that every worker was reused.
+- Token counts and expected batches cover the full sequence. The per-call deadline resets with each request. On failure the run stops and keeps completed timings. Errors or incomplete metering suppress aggregate rates and return a nonzero exit status.
+
+Keep these results separate from paired benchmarks, which start fresh servers and report throughput from median call duration.
+
+### Back-to-back worker limits
+
+On 23 December 2026 we ran six consecutive calls per setting on the [public sample](#rebuilding-the-public-sample). Each call scored the same 1,000 examples. We used Lev v1.11.0, Node 24.24.0, Codex 0.180.0, Luna Low on Standard and high-memory Colab CPU VMs with eight logical CPUs. The 30- and 16-worker series used separate servers on the same VM, with a cooldown between series. The 20-worker series used a fresh VM. There were no intentional gaps within a series.
+
+| Workers | Median call | Worst call | Sample SD | Sustained items/s | Accuracy | Tokens/item |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | 12.58 s | 30.75 s | 7.80 s | 62.02 | 80.40% | 54.25 |
+| 16 | 16.02 s | 19.80 s | 3.02 s | 61.68 | 80.10% | 49.84 |
+| 20 | 15.76 s | 20.09 s | 3.33 s | 65.37 | 80.43% | 51.47 |
+
+We traced 396 worker turns. All reported usage and none retried. At each limit we verified that worker requests repeated across all six calls. Changing the limit also changes batch sizes and grouping, which can affect cost and accuracy. Six calls per limit cannot establish a universal best setting.
+
+At 30 workers, the fourth call submitted all turns within 0.52 s. The median time from submission to the first assistant message increased from 1.58 s on call two to 19.04 s on call four. The last worker on call four waited 26.88 s for that first message, then finished in another 3.52 s. The fourth-call median wait was 8.60 s at 20 workers and 3.35 s at 16. The delay arose after submission. These timings cannot distinguish a provider queue, model processing and network latency.
+
+The last worker to finish in each of the 18 traced calls handled a Banking77 batch with 77 choices. At 30 workers, these batches contained 31 or 32 examples. At both 14 and 16 workers they contained 62 or 63. Lower limits can increase typical latency as workers generate longer answers.
+
+We also tested two candidate limits for the new `sustained` preset over ten consecutive calls each. Each run used the working tree on a fresh VM without worker timing hooks.
+
+| Workers | Median call | Worst call | Sample SD | Sustained items/s | Accuracy | Tokens/item |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 18.33 s | 25.80 s | 3.43 s | 53.00 | 80.43% | 50.01 |
+| 14 | 18.33 s | 55.42 s | 12.32 s | 47.58 | 80.40% | 49.66 |
+
+At 16 workers the fourth and eighth calls took 25.80 s and 22.85 s. At 14 workers the fifth call took 55.42 s. We observed 15 distinct Codex processes in that run, with at most 14 at once. We cannot tell when the process changed or whether it contributed to that delay. All 300 batches in these two runs reported usage without a recorded failure.
+
+For repeated calls on this workload, try `LUNA_MAX_WORKERS=sustained` (16). This cap reduced variation in the six-call comparison and had the shorter worst call in the ten-call comparison. It does not guarantee a latency bound. Try `fast` (20) for throughput. We only tested 20 over six calls. Service load, caching and run order can affect these results.
+
+See the [per-call results in execution order](colab-sustained.json). To reproduce the runs, use the numeric worker limits above and set `--calls` to 6 or 10. The first three series include diagnostic timings from local writes of `turn/start` to the first assistant message event. The benchmark command measures overall call latency without those hooks.
+
 ## Benchmark runner
 
 The benchmark runner accepts a JSON array of classification examples. Each example has the same fields as `judge` plus an `expected` label. Only questions, texts and choices are sent for inference. The runner scores responses locally.

@@ -126,25 +126,28 @@ Combine filtering, evaluation, deduplication and ranking in a [workflow file](do
 
 ## Choosing a worker limit
 
-Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. For example, merge these values into your existing environment to try 30 workers on Standard service.
+Lev runs up to **10 Codex workers by default**. For larger batches, set `LUNA_MAX_WORKERS` in your MCP server's `env` and restart the server. Use an integer from `1` to `50` or a preset below. To try back-to-back calls with 16 workers on Standard service, merge these values into your existing environment.
 
 ```json
 {
   "LUNA_SERVICE_TIER": "standard",
-  "LUNA_MAX_WORKERS": "30"
+  "LUNA_MAX_WORKERS": "16"
 }
 ```
 
 | Preset | Limit | When to try it |
 | --- | ---: | --- |
 | `standard` | 10 | Start here, especially for long choice lists. |
+| `sustained` | 16 | Try this for repeated large calls when the slowest calls matter. |
 | `fast` | 20 | Try more parallelism with a moderate memory increase. |
-| `turbo` | 30 | Test on larger workloads where elapsed time matters. |
+| `turbo` | 30 | Try this for isolated large calls. Consecutive calls can have longer waits. |
 | `maximum` | 50 | Experiment with high throughput on large batches of short items. |
 
 The limit applies per Lev server. Workers start on demand. A higher limit can increase memory use, repeat more prompt tokens and hit service limits sooner. It does not enable Priority service. Workers stay open for reuse until stopped. Restart the server to release idle workers. Invalid settings stop startup. Run `npm run doctor` with the same environment to check the limit.
 
-In an [independent Windows test](benchmarks/README.md#windows-reproduction-at-30-workers) of v1.4.0, four of five calls completed at 30 workers. One failed for an unknown reason. Sustained use at 30–50 workers and live runs at 50 workers on Windows remain untested. Start with the default of 10 and measure your workload before raising it.
+In a [six-call Colab comparison](benchmarks/README.md#back-to-back-worker-limits), 16 workers reduced worst-case latency and token use relative to 30, while 20 workers gave the highest throughput. Fewer workers can mean larger batches and longer median calls. The `sustained` preset is a fixed cap and adds no pacing delay. Spikes still occurred over ten calls. On v1.11.0, use the numeric value `16`.
+
+In an [independent Windows test](benchmarks/README.md#windows-reproduction-at-30-workers) of v1.4.0, four of five calls completed at 30 workers. One failed for an unknown reason. Start with the default of 10 and measure your workload before raising it.
 
 ### Colab results
 

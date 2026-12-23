@@ -380,6 +380,8 @@ test("worker caps preserve unique labels across waves, rounding and byte splits"
   for (const [value, cap, n, active, expected] of [
     ["1", 1, 10000, 1, 20],
     ["standard", 10, 10000, 10, 20],
+    ["sustained", 16, 1000, 16, 16],
+    ["sustained", 16, 10000, 16, 32],
     ["fast", 20, 10000, 20, 20],
     ["turbo", 30, 10000, 30, 30],
     ["maximum", 50, 10000, 50, 50],

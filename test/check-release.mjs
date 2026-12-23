@@ -57,6 +57,23 @@ const scaling = JSON.parse(readFileSync("benchmarks/colab-scaling.json"));
 assert.equal(scaling.synthetic_sha256, digest);
 assert.equal(scaling.results.length, 12);
 assert.equal(scaling.results.reduce((n, r) => n + r.metered_batches, 0), 440);
+const sustained = JSON.parse(readFileSync("benchmarks/colab-sustained.json"));
+assert.equal(sustained.public_sha256, scaling.public_sha256);
+assert.equal(sustained.results.length, 5);
+for (const run of sustained.results) {
+  assert.equal(run.call_seconds.length, run.calls);
+  assert.equal(run.call_correct.length, run.calls);
+  assert.equal(run.call_correct.reduce((a, b) => a + b), run.correct);
+  assert.equal(run.metering_complete, true);
+  assert.equal(run.metered_batches, run.workers * run.calls);
+  assert.equal(run.batch_failures, 0);
+  const active = run.call_seconds.reduce((a, b) => a + b);
+  assert.ok(run.seconds >= active - run.calls * 1e-6);
+  for (const timings of Object.values(run.trace_seconds ?? {})) {
+    assert.equal(timings.length, run.calls);
+    assert.ok(timings.every((t, i) => t >= 0 && t <= run.call_seconds[i]));
+  }
+}
 const mixed = JSON.parse(readFileSync("benchmarks/mixed.json"));
 const items = validateItems({
   items: Array(100).fill(mixed).flat().map(({ expected, ...item }) => item),
