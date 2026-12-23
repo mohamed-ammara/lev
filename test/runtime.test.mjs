@@ -457,6 +457,33 @@ test("metering opt-out silences both recovered failures and usage", (t) => {
   assert.equal(readFileSync(env.TRACE, "utf8"), "thread\nthread\nturn\n");
 });
 
+test("a connection failure without an HTTP response can recover only before submission", (t) => {
+  for (const [stage, trace, retries] of [
+    ["init", "initialize initialize thread/start turn/start", [true]],
+    ["recover", "initialize thread/start initialize thread/start turn/start", [true]],
+    ["persistent", "initialize thread/start initialize thread/start", [true, false]],
+    ["denied", "initialize thread/start", [false]],
+    ["missing", "initialize thread/start", [false]],
+    ["turn", "initialize thread/start turn/start", [false]],
+  ]) {
+    const { env, run } = fixture(t, "connect-" + stage);
+    const { out, stderr } = run([call(1, "private")]);
+    const requests = readFileSync(env.TRACE, "utf8").trim().split("\n");
+    assert.deepEqual(requests, trace.split(" "), stage);
+    const records = stderr.trim().split("\n").map(JSON.parse);
+    const failures = records.filter(r => r.batch_failure);
+    assert.deepEqual(failures.map(f => f.retry), retries, stage);
+    assert.ok(failures.every(f => f.batch_failure === "Codex connection failed."));
+    assert.doesNotMatch(stderr + JSON.stringify(out), /private/);
+    if (retries.at(-1)) {
+      assert.equal(out[0].result.structuredContent.label, "yes");
+      assert.equal(records.filter(r => r.input_tokens != null).length, 1);
+    } else {
+      assert.equal(out[0].result.isError, true);
+    }
+  }
+});
+
 test("one replacement per call, no replay after submission or on throttling", (t) => {
   for (const [mode, trace, pattern] of [
     ["fault-503", "thread\nthread\n", /temporarily unavailable/],

@@ -228,7 +228,9 @@ In a separate 18-call run with the same workload, we checked which ephemeral thr
 
 ## Lev vs Jev
 
-On the same 1,000 [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench) examples with label names, Lev scored **80.72%** and the archived Jev predictions scored **78.80%**. The Jev measurements predate 1.16. We have no matching Jev 1.16 run.
+In a [December 23 reproduction](benchmarks/README.md#v1100-public-sample-reproduction), Lev v1.10.0 averaged **80.45%** on Colab, **80.35%** on Windows and **80.40%** under WSL 2. The four v1.10.0 Colab calls took a median 13.36 seconds per 1,000 items (74.83 items/s). We rebuilt the exact public sample on Colab and verified the archived Jev score of **78.80%**.
+
+The earlier v1.4.0 format study below used the same 1,000 [Open System One Bench](https://huggingface.co/datasets/dylantom2012/open-system-one-bench) examples with label names. The Jev measurements predate 1.16. We have no matching Jev 1.16 run.
 
 | Metric | Lev v1.4.0 format | Jev archive | Observed difference |
 | --- | ---: | ---: | ---: |
@@ -419,7 +421,7 @@ Closing stdin drains accepted calls for piped clients. Send cancellation before 
 
 Each worker batch gets 90 seconds for up to 25 items and up to 8 KiB of encoded input. The timeout increases gradually with item count or input size, reaching 180 seconds at 100 items or 128 KiB, whichever comes first. Above 300 items, the allowance is 0.6 seconds per item, up to 300 seconds. Allow extra client time for multiple batches. Split large calls when working with long texts or tight timeouts.
 
-During initialization or thread creation, a worker exit, broken pipe, or reported service overload or HTTP 502–504 can trigger one replacement across the entire call. The replacement shares the original batch deadline. Lev does not retry authentication failures, rate limits, timeouts, invalid answers or any turn once submission begins. When a batch fails, Lev stops assigning work, waits for outstanding batches and returns an error without partial labels. Manually repeating a failed call can consume additional quota.
+During initialization or thread creation, Lev can replace one worker across the entire call. A worker exit, broken pipe, reported connection failure without an HTTP response, service overload or HTTP 502–504 can trigger replacement. The replacement shares the original batch deadline. Lev does not retry authentication failures, rate limits, timeouts, invalid answers or any turn once submission begins. When a batch fails, Lev stops assigning work, waits for outstanding batches and returns an error without partial labels. Manually repeating a failed call can consume additional quota.
 
 ## Configuration and privacy
 

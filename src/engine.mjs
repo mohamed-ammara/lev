@@ -116,6 +116,14 @@ function upstream(error) {
     return Error("Codex rate limit reached. Try again later.");
   if (info === "serverOverloaded" || [502, 503, 504].includes(status))
     return new TransientFailure("Codex service temporarily unavailable.");
+  // A negative JSON-RPC code can accompany a connection failure with
+  // no HTTP response. Only run() can allow a pre-submission retry.
+  if (
+    (status == null || (Number.isInteger(status) && status < 0)) &&
+    (info?.httpConnectionFailed?.httpStatusCode === null ||
+      info?.responseStreamConnectionFailed?.httpStatusCode === null)
+  )
+    return new TransientFailure("Codex connection failed.");
   if (
     info?.responseStreamDisconnected ||
     info?.responseStreamConnectionFailed ||

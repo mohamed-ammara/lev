@@ -37,10 +37,10 @@ def sample(root):
     return private / 2**20, rss / 2**20, workers, complete
 
 
-def plan(raw):
+def plan(raw, *, cwd=None, env=None):
     # Node validates both labels and byte budgets, then prepares the wire frame.
     result = subprocess.run(["node", "benchmarks/run.mjs", "-", "--plan"],
-                            input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            cwd=cwd, env=env, input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
         raise ValueError("Invalid dataset or worker limit. Run the offline Node benchmark for details.")
     return json.loads(result.stdout)
@@ -167,7 +167,7 @@ def deadline(server, seconds, stage):
             raise TrialError(f"{stage}: timed out after {seconds:g} seconds") from None
 
 
-def measure(server, workload, interval, discovery_timeout=30, call_timeout=None):
+def measure(server, workload, interval, discovery_timeout=30, call_timeout=None, *, score=None):
     def send(method, params, number=None, frame=None):
         if frame is None:
             message = dict(jsonrpc="2.0", method=method, params=params)
@@ -233,6 +233,7 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None)
             stop.set()
             task.result()
     correct = None
+    scores = {}
     if not error:
         content = result.get("structuredContent")
         labels = content.get("labels") if isinstance(content, dict) else None
@@ -241,6 +242,8 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None)
             error = "tools/call: invalid label list"
         else:
             correct = sum(label == target for label, target in zip(labels, expected, strict=True))
+            if score is not None:
+                scores = score(labels)
     # A timeout can close stdout before poll() observes the killed process.
     # Only a completed, validated call has a retained-memory measurement.
     if error is None and server.poll() is None:
@@ -248,7 +251,7 @@ def measure(server, workload, interval, discovery_timeout=30, call_timeout=None)
         retained = sample(root)
     else:
         retained = (None, None, 0, False)
-    return dict(items=len(expected), seconds=elapsed, correct=correct, error=error,
+    return dict(items=len(expected), seconds=elapsed, correct=correct, error=error, **scores,
                 sampling_complete=idle[3] and retained[3] and complete,
                 limit=limit,
                 observed_codex_processes=peaks[2],
@@ -280,24 +283,34 @@ def main():
         workload = plan(raw)
     except ValueError as error:
         parser.error(str(error))
+    report = trial(workload, cpus=args.cpus, discovery_timeout=args.discovery_timeout,
+                   call_timeout=args.call_timeout)
+    report.update(sha256=hashlib.sha256(raw).hexdigest())
+    print(json.dumps(report, indent=2))
+    if report["error"]:
+        sys.exit(report["error"])
+
+
+def trial(workload, *, cwd=None, env=None, cpus=None, discovery_timeout=30,
+          call_timeout=None, score=None):
     command = ["node", "src/lev.mjs"]
-    if args.cpus:
-        command = ["taskset", "-c", args.cpus, *command]
+    if cpus:
+        command = ["taskset", "-c", cpus, *command]
     # A forced stop bypasses Lev's normal workspace cleanup. Keep any leftover
     # worker catalogs inside a directory owned by this trial.
     with (
         tempfile.TemporaryFile() as log,
         tempfile.TemporaryDirectory(prefix="lev-measure-", ignore_cleanup_errors=True) as work,
         subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-            env=dict(os.environ, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="", LUNA_STATS="0",
+            command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+            env=dict(os.environ if env is None else env, LUNA_METER="1", LUNA_SERVICE_TIER="standard", LUNA_CACHE_DIR="", LUNA_STATS="0",
                      TMPDIR=work, TEMP=work, TMP=work),
         ) as server,
     ):
         shutdown_error = None
         try:
-            report = measure(server, workload, 0.25 if args.cpus else 0.05,
-                             args.discovery_timeout, args.call_timeout)
+            report = measure(server, workload, 0.25 if cpus else 0.05,
+                             discovery_timeout, call_timeout, score=score)
         except TrialError as exc:
             # Discovery failed before the measured tools/call interval began.
             report = dict(items=len(workload["expected"]), seconds=None, correct=None,
@@ -318,10 +331,7 @@ def main():
         log.seek(0)
         report.update(metering(log, workload["batches"], workload["publicMessages"],
                                failed=report["error"] is not None))
-    report.update(sha256=hashlib.sha256(raw).hexdigest())
-    print(json.dumps(report, indent=2))
-    if report["error"]:
-        sys.exit(report["error"])
+    return report
 
 
 if __name__ == "__main__":

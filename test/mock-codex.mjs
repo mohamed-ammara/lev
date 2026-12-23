@@ -20,6 +20,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exitCode = code ?? 1;
     });
   } else {
+    const connection = mode?.startsWith("connect-") && mode.slice("connect-".length);
+    const firstWorker = connection && !fs.existsSync(process.env.TRACE);
     let seq = 0, shared;
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
@@ -34,6 +36,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         continue;
       }
       let result = {};
+      if (connection) {
+        if (["initialize", "thread/start", "turn/start"].includes(method))
+          appendFileSync(process.env.TRACE, method + "\n");
+        const target = { init: "initialize", turn: "turn/start" }[connection] ?? "thread/start";
+        if (method === target && (firstWorker || connection === "persistent")) {
+          const key = connection === "init"
+            ? "responseStreamConnectionFailed"
+            : "httpConnectionFailed";
+          const info = connection === "missing" ? {} : { httpStatusCode: null };
+          const data = { codexErrorInfo: { [key]: info } };
+          if (connection === "denied") data.statusCode = 403;
+          console.log(JSON.stringify({ id, error: { code: -32000, data, message: "private" } }));
+          continue;
+        }
+      }
       if (mode?.startsWith("fault-")) {
         if (method === "thread/start") {
           const first = !fs.existsSync(process.env.TRACE);

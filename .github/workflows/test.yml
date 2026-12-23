@@ -18,6 +18,16 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
+      - name: Check out the PR base for offline comparison
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.node == 24
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: local/pr-base
+          persist-credentials: false
+      - name: Compare synthetic worker requests with the PR base
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: node benchmarks/check-plans.mjs local/pr-base
       - run: npm run check:release
       - run: node test/check-release.mjs
       - run: npm test

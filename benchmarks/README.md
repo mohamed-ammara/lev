@@ -2,6 +2,53 @@
 
 When comparing versions, run `lev doctor` and keep the profile, worker limit, service tier and input the same. Global Codex instructions can change token counts and labels.
 
+## v1.10.0 public sample reproduction
+
+On December 23, 2026, a fresh Google Colab CPU runtime (AMD EPYC 7B12, eight logical CPUs, 50.99 GiB RAM) [rebuilt the public sample](#rebuilding-the-public-sample) from the 12 pinned source files. All checksums matched. The 1,000 rows matched the original file byte for byte. Re-scoring the archived Jev predictions gave 788 correct with bare labels and 794 with descriptions. The comparisons below use bare labels. We verified all 30 encoded worker requests and label ordering offline across Colab, Windows and Linux under WSL 2.
+
+We ran four [alternating pairs](#paired-regression-checks) in each environment. The live Colab run used a second VM with the same CPU and memory configuration. Windows and Fedora under WSL 2 shared a Ryzen 5 5600U host. Windows had 12 logical CPUs and Fedora used CPU affinity 0–7. Each pair compared v1.10.0 (`7eec2ab`) with `64f78b1` plus the pre-submission connection recovery change. Each call used Node 24.24.0, Codex 0.180.0, Luna Low on Standard, 30 workers, a fresh server and a ten-second gap between calls. Throughput uses the median tool-call duration after discovery.
+
+| Environment | Build | Correct per 1,000 in pair order | Seconds in pair order | Accuracy | Items/s | Tokens/item |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Colab | v1.10.0 | 806 / 808 / 802 / 802 | 11.5191 / 14.2641 / 20.3127 / 12.4616 | 80.450% | 74.83 | 54.386 |
+| Colab | Recovery | 803 / 803 / 806 / 807 | 12.5609 / 18.8008 / 12.1466 / 19.2303 | 80.475% | 63.77 | 54.641 |
+| Windows | v1.10.0 | 806 / 803 / 805 / 800 | 15.6673 / 14.3014 / 17.0511 / 16.7967 | 80.350% | 61.61 | 54.314 |
+| Windows | Recovery | 809 / 806 / 804 / 806 | 13.9740 / 16.0676 / 16.6371 / 13.7230 | 80.625% | 66.57 | 54.591 |
+| WSL 2 | v1.10.0 | 804 / 806 / 805 / 801 | 16.1436 / 18.4242 / 17.9763 / 16.2090 | 80.400% | 58.50 | 54.346 |
+| WSL 2 | Recovery | 806 / 810 / 799 / 802 | 18.3152 / 17.9325 / 19.1633 / 15.7075 | 80.425% | 55.18 | 54.379 |
+
+**Colab throughput needs review.** The recovery build scored one more correct answer out of 4,000. Its median-based throughput fell 14.78%. Two of four pairs exceeded the 10% slowdown tolerance, short of the three needed to flag a repeated regression. Dividing total items by the sum of call times gives 68.31 items/s for the control and 63.76 for recovery. Windows and WSL passed the paired checks.
+
+The first WSL attempt at pair four produced 806 correct for the candidate in 13.93 seconds. The control timed out after 97.31 seconds with 29 of 30 batches metered. We excluded both calls and repeated the pair in the same order. All 720 batches in the table reported usage. Each call used 47,903 input tokens. None of the scored calls triggered recovery, so these measurements cannot attribute timing differences to the retry path.
+
+### Colab throughput follow-up
+
+We repeated the public comparison on three fresh Colab CPU VMs with the same 30 workers, Standard tier, ten-second pauses and 1,000 rows per call. Each row below covers four pairs. A is v1.10.0 and B is the recovery build. The traced run recorded worker event times. The other runs used the normal server.
+
+| Study | Order | Accuracy A → B | Items/s A → B | Throughput change | Checks flagged |
+| --- | --- | ---: | ---: | ---: | --- |
+| Original | AB BA AB BA | 80.450% → 80.475% | 74.83 → 63.77 | −14.78% | Throughput review |
+| Traced | AB BA AB BA | 80.800% → 80.650% | 74.99 → 66.48 | −11.34% | Throughput and Banking77 review |
+| Reversed | BA AB BA AB | 80.850% → 80.500% | 68.15 → 77.19 | +13.26% | Emotion regression |
+| Position-balanced | AB BA BA AB | 80.450% → 80.700% | 85.17 → 67.94 | −20.24% | Throughput review |
+
+Calls 3, 5 and 7 were the three slowest in every study. The second call finished sooner in 14 of 16 pairs. Both builds occupied slow positions. The [runner](#paired-regression-checks) now mirrors the second four-call block to spread repeated delays across builds. The final study still exceeded the 10% throughput tolerance in two pairs and overall. Its aggregate rates, using all elapsed tool-call time, were 74.22 and 63.65 items/s.
+
+All 240 traced batches had matching worker requests between builds and a single submission each. Banking77 finished last in all eight traced calls. For those final workers the median time to submission was 1.81 seconds for each build. The median wait from submission to first assistant message rose from 7.99 to 9.45 seconds. The trace cannot separate network, service and model time. The timing difference remains unresolved. A separate development test with smaller batches for large choice sets lost 2.6 percentage points on Banking77 and reduced throughput by 14.11%, so we kept the existing scheduler.
+
+### Spacing Colab trials
+
+In a separate traced comparison we changed the pauses between trials to 10, 10, 20, 20, 10, 10 and 20 seconds. Twice, three 30-worker calls started within 52.2 seconds. The third call in each burst waited a median of 8.41 and 8.50 seconds across workers from submission to first assistant message. The other six calls waited 0.99–1.05 seconds. Both builds experienced the delay. These observations support a spacing effect without establishing a specific service limit.
+
+We then used `--min-start-interval 32` with the same ten-second minimum pause, both build orders and no tracing. Both comparisons passed the [paired checks](#paired-regression-checks). Each ran four pairs on a fresh VM using the same builds, 30 workers and 1,000 public rows. A is v1.10.0 and B is recovery.
+
+| Order | Accuracy A → B | Items/s A → B | Throughput change | Call time range | Wall rate, both builds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AB BA BA AB | 80.975% → 80.975% | 83.98 → 75.91 | −9.62% | 11.22–13.84 s | 33.05 items/s |
+| BA AB AB BA | 80.550% → 80.650% | 83.31 → 80.59 | −3.27% | 11.65–13.15 s | 33.26 items/s |
+
+Across the four earlier studies 12 of 32 calls exceeded 15 seconds. None of the 16 spaced calls did. The sample standard deviation of tool-call time fell from 3.45 to 0.74 seconds. Recovery still finished later in seven of eight spaced pairs. Pooled median-based throughput was 4.67% lower for recovery. No retry occurred. Spacing changes the measurement conditions and adds idle time. We made no change to production scheduling. A separate four-call check at 20 workers with the original pauses ranged from 10.22 to 17.94 seconds.
+
 ## v1.5.0 live checks
 
 On December 21, 2026 we tested the local v1.5.0 build based on `17468c3` on Windows with Node 26.12.1, Codex CLI 0.179.0 and GPT-6 Luna Low on Standard. Each call used a fresh server. Times cover the MCP tool call after discovery. Token counts are per call and include all worker batches.
@@ -214,6 +261,50 @@ npm run benchmark -- examples/questions.json --live
 
 The live JSON reports the configured cap (`workerLimit`), scheduled concurrency after splitting (`workers`), batch count (`scheduledRequests`), accuracy, elapsed time including startup, throughput, and metered tokens. Cached input tokens are a subset of input tokens. Missing or partial usage sets `meteringComplete` to false and totals to null. The three examples are a smoke test. Use a larger labeled sample to measure quality.
 
+
+## Paired regression checks
+
+On pull requests the Ubuntu Node 24 job runs [check-plans.mjs](check-plans.mjs) against the PR base. It uses fake workers on 50 mixed and 1,000 grouped rows. It checks row coverage, questions, choices and returned label order. More batches or over 5% growth in combined instruction, input and schema bytes fails the job. Other payload changes produce a warning. Encoded bytes are a proxy for request size. This check has no Codex credentials and cannot measure live accuracy, tokens or latency.
+
+For a live comparison, use two **trusted** Lev source trees with compatible benchmark planners. Both trees execute local code even during planning. Keep unreviewed PR code away from your signed-in profile. Run these commands from the candidate checkout, replacing `../lev-base` with the baseline path. The Python runner requires Python 3.11+ and psutil. See [rebuilding the public sample](#rebuilding-the-public-sample) for the dataset.
+
+```sh
+node benchmarks/check-plans.mjs ../lev-base
+python benchmarks/compare.py local/public.json --baseline ../lev-base
+```
+
+The second command plans both requests offline. It checks row order, the exact MCP request and local answers. Reports use hashes and group numbers in order of first appearance. A group shares one question and one ordered choice list. Only the live command below consumes account usage. The defaults make **eight calls** on the full dataset.
+
+```sh
+python benchmarks/compare.py local/public.json --baseline ../lev-base --live > local/comparison.json
+```
+
+Each call uses a fresh server, Standard tier, a clean profile, no local result cache or history, and a 30-worker limit. Timing covers the tool call after discovery. Set `--pairs` to an even number of at least two, `--workers` to 1–50 and `--pause` to the minimum seconds after each trial before the next one (default 10). Progress goes to stderr. Save stdout even on failure.
+
+To isolate repeated bursts on Colab, add `--min-start-interval 32` to both the planning and live commands. This spaces the starts of successive trials, counting the previous trial's setup, call, teardown and pause toward the interval. A trial taking 16 seconds including setup and teardown leaves 16 seconds to wait. A 28-second trial still gets the 10-second pause. The default interval is zero for compatibility with earlier runs.
+
+Use `trial_start_seconds` to check actual offsets from the first trial. The per-build throughput check still uses only tool-call time. On completed runs, `elapsed_seconds` and `wall_items_per_second` cover both builds together from the start of the first trial through teardown of the last. These include setup, memory sampling and all intervening delays. Keep timing settings identical across studies when comparing wall rates.
+
+The default four pairs run in the order **AB, BA, BA, AB**, where A is the baseline and B is the candidate. Each build goes first twice and occupies each position in a four-call block once. This balances delays recurring every fourth call. Use multiples of four pairs for full position balance. A final two-pair block still gives each build one first turn.
+
+For an independent check, rerun with `--candidate-first` and save a separate report. This reverses which build starts each pair. All changes still use the original baseline as the denominator. When rescoring archived trials with `compare()`, pass the report's `candidate_first` and `counterbalanced` fields as keyword arguments. Use `False` for absent fields to reproduce the original alternating order.
+
+| Metric | Default tolerance | Override |
+| --- | ---: | --- |
+| Mean accuracy loss | 0.5 percentage points | `--accuracy-pp` |
+| Mean accuracy loss in any group | 1 percentage point | `--group-pp` |
+| Throughput loss, items divided by median call time | 10% | `--speed-pct` |
+| Increase in mean input or total tokens per item | 5% | `--tokens-pct` |
+
+For each metric, the runner checks whether the aggregate loss exceeds tolerance and whether at least 75% of pairs individually exceed it. A value exactly at tolerance passes. If both conditions hold, the result is `regression`. If only one holds, the result is `review`. The worst result determines the exit code.
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | Offline plan succeeded or every live metric passed |
+| 1 | Review or regression. Inspect the individual pairs before merging. |
+| 2 | Invalid arguments or incomplete comparison. Check errors, usage records and build hashes before repeating. |
+
+These thresholds are review rules. Repeating the same rows does not increase the number of distinct examples. Check independent samples before attributing a difference to the code.
 
 ## Scheduler comparison
 
