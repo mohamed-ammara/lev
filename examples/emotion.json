@@ -1,0 +1,12 @@
+{
+  "column": "text",
+  "question": "Classify the first explicit feeling term after feel, felt or feeling by its literal emotion family, even under negation. Ignore later changes of mood. Love requires an explicit cue such as tender, caring, considerate, loyal, supportive, generous, compassionate, gentle, nostalgic, romantic, passionate, longing, fond or loved. A relationship alone is insufficient. Prefer joy for positive self-evaluations, gratitude or acceptance and sadness for negative self-evaluations or loneliness. Use fear for threat or anxiety, surprise for astonishment, anger for hostility or irritation.",
+  "choices": [
+    "sadness",
+    "joy",
+    "love",
+    "anger",
+    "fear",
+    "surprise"
+  ]
+}

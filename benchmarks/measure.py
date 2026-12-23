@@ -1,5 +1,6 @@
 """Measure one or more live MCP calls on one server. Requires Python 3.11+ and psutil."""
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -288,12 +289,52 @@ def seconds(value):
     return duration
 
 
+def confusion_scorer(workload):
+    """Group by exact question and ordered choices, reporting only indices and counts."""
+    items = json.loads(workload["frame"])["params"]["arguments"]["items"]
+    groups = {}
+    for i, item in enumerate(items):
+        key = (item["question"], tuple(item["choices"]))
+        groups.setdefault(key, []).append(i)
+
+    def score(labels):
+        results = []
+        for (_, choices), indices in groups.items():
+            positions = {label: i for i, label in enumerate(choices)}
+            errors = Counter()
+            support, predictions, hits = Counter(), Counter(), Counter()
+            for i in indices:
+                actual = labels[i]
+                if actual not in positions:
+                    raise TrialError("Invalid label for choice set")
+                expected = positions[workload["expected"][i]]
+                predicted = positions[actual]
+                support[expected] += 1
+                predictions[predicted] += 1
+                if predicted == expected:
+                    hits[expected] += 1
+                else:
+                    errors[expected, predicted] += 1
+            results.append(dict(first_row=indices[0], items=len(indices),
+                                correct=sum(hits.values()),
+                                by_choice=[dict(index=k, expected=support[k], predicted=predictions[k],
+                                                correct=hits[k])
+                                           for k in sorted(support.keys() | predictions.keys())],
+                                errors=[dict(expected=a, predicted=b, count=n)
+                                        for (a, b), n in errors.most_common()]))
+        return {"confusions": results}
+
+    return score
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--live", required=True, action="store_true", help="consume Codex usage")
     parser.add_argument("--calls", type=int, default=1,
                         help="repeat the dataset back to back on one server (1–100, default 1)")
+    parser.add_argument("--confusions", action="store_true",
+                        help="report misclassified choice pairs by index (single call only)")
     parser.add_argument("--cpus", help="Linux taskset CPU list, e.g. 0,1")
     parser.add_argument("--discovery-timeout", type=seconds, default=30,
                         help="seconds for initialization and tool discovery (default 30)")
@@ -302,13 +343,16 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.calls <= 100:
         parser.error("Choose between 1 and 100 calls")
+    if args.confusions and args.calls != 1:
+        parser.error("--confusions requires a single call")
     raw = args.dataset.read_bytes()
     try:
         workload = plan(raw)
     except ValueError as error:
         parser.error(str(error))
     report = trial(workload, cpus=args.cpus, discovery_timeout=args.discovery_timeout,
-                   call_timeout=args.call_timeout, calls=args.calls)
+                   call_timeout=args.call_timeout, calls=args.calls,
+                   score=confusion_scorer(workload) if args.confusions else None)
     report.update(sha256=hashlib.sha256(raw).hexdigest())
     print(json.dumps(report, indent=2))
     if report["error"]:

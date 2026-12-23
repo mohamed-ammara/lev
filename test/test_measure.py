@@ -14,6 +14,26 @@ from benchmarks import measure
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_confusions_keep_choice_order_and_question_groups_private(self):
+        a, b = "private-a", "private-b"
+        row = dict(text="private text", question="private question", choices=[a, b], expected=a)
+        rows = [row, row | dict(choices=[b, a]), row, row | dict(question="other"), row]
+        score = measure.confusion_scorer(measure.plan(json.dumps(rows).encode()))
+        result = score([b, b, b, a, a])
+        self.assertEqual(result["confusions"], [
+            dict(first_row=0, items=3, correct=1, errors=[dict(expected=0, predicted=1, count=2)],
+                 by_choice=[dict(index=0, expected=3, predicted=1, correct=1),
+                            dict(index=1, expected=0, predicted=2, correct=0)]),
+            dict(first_row=1, items=1, correct=0, errors=[dict(expected=1, predicted=0, count=1)],
+                 by_choice=[dict(index=0, expected=0, predicted=1, correct=0),
+                            dict(index=1, expected=1, predicted=0, correct=0)]),
+            dict(first_row=3, items=1, correct=1, errors=[],
+                 by_choice=[dict(index=0, expected=1, predicted=1, correct=1)]),
+        ])
+        self.assertNotIn("private", json.dumps(result))
+        with self.assertRaisesRegex(measure.TrialError, "^Invalid label for choice set$"):
+            score([a, b, "private-invalid", a, a])
+
     def test_only_safe_reasons_reach_the_report(self):
         messages = ["Luna timed out"]
         for reply, reason in [
@@ -136,25 +156,38 @@ class MeasurementTests(unittest.TestCase):
         self.assertFalse(interrupted["sampling_complete"])
         self.assertIsNone(interrupted["retained_private_MiB"])
 
-    def test_back_to_back_calls_on_one_lev_server(self):
+    def run_mock_measurement(self, *flags, expected="yes", mode="ok"):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             fake = home / ("app/resources/codex.exe" if os.name == "nt" else "codex")
             fake.parent.mkdir(exist_ok=True, parents=True)
             fake.touch(mode=0o755)
             data = home / "sample.json"
-            data.write_text(json.dumps([dict(question="private-question", text="ok", expected="yes")]))
+            data.write_text(json.dumps([dict(question="private-question", text="ok", expected=expected)]))
             env = dict(os.environ, USERPROFILE=tmp, HOME=tmp, CODEX_HOME="",
                        LUNA_REQUIRE_CLEAN_PROFILE="0", LUNA_MAX_WORKERS="1", LUNA_STATS="1",
-                       NODE_OPTIONS="--import=./test/mock-codex.mjs", FAKE_CODEX="ok")
+                       NODE_OPTIONS="--import=./test/mock-codex.mjs", FAKE_CODEX=mode)
             proc = subprocess.run([sys.executable, "-B", "benchmarks/measure.py", str(data),
-                                   "--live", "--calls", "3"], env=env, timeout=30, capture_output=True)
-            missing = subprocess.run(proc.args, env=dict(env, FAKE_CODEX="no-meter"),
-                                     timeout=30, capture_output=True)
+                                   "--live", *flags], env=env, timeout=30, capture_output=True)
             self.assertFalse((home / ".lev/usage.jsonl").exists())
+            self.assertNotIn(b"private-question", proc.stdout)
+            return proc
+
+    def test_confusions_cli_uses_default_choice_indices(self):
+        diagnostic = self.run_mock_measurement("--confusions", expected="no")
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        group, = json.loads(diagnostic.stdout)["confusions"]
+        self.assertEqual(group["errors"], [dict(expected=1, predicted=0, count=1)])
+        self.assertEqual(group["by_choice"], [
+            dict(index=0, expected=0, predicted=1, correct=0),
+            dict(index=1, expected=1, predicted=0, correct=0)])
+
+    def test_back_to_back_calls_on_one_lev_server(self):
+        proc = self.run_mock_measurement("--calls", "3")
+        missing = self.run_mock_measurement("--calls", "3", mode="no-meter")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertNotIn(b"private-question", proc.stdout)
         report = json.loads(proc.stdout)
+        self.assertNotIn("confusions", report)
         self.assertEqual((report["calls_completed"], report["items"], report["correct"]), (3, 3, 3))
         self.assertEqual(report["metered_batches"], 3)
         self.assertEqual(report["input_tokens"], 57)
@@ -202,6 +235,7 @@ class MeasurementTests(unittest.TestCase):
 
     def test_live_flag_and_timeouts_are_checked_before_planning(self):
         for args in [["--l"], ["--liv"], ["--live", "--calls", "0"], ["--live", "--calls", "101"],
+                     ["--live", "--calls", "2", "--confusions"],
                      ["--live", "--discovery-timeout", "0"],
                      ["--live", "--call-timeout", "nan"], ["--live", "--call-timeout", "inf"]]:
             with self.subTest(args=args), patch.object(measure, "plan") as plan, \

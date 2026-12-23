@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Try the optional [Banking77 and Emotion templates](docs/template.md#banking77-and-emotion-examples) to distinguish similar banking intents and classify explicit feeling words.
+- Use `benchmarks/measure.py --confusions` to identify common mistakes and calculate precision and recall per label. Reports use row and choice indices so prompts and label names stay out of the output.
 - Try `LUNA_MAX_WORKERS=sustained` to cap parallelism at 16 workers for repeated large calls. The default remains 10.
 - Measure consecutive calls on one server with `benchmarks/measure.py --calls N`. Reports include the slowest call, median latency, sample standard deviation and warm throughput.
 

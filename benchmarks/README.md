@@ -243,6 +243,52 @@ Starting in v1.4.3, `metered_batches` includes failed turns with valid usage. Th
 
 Each entry in `batch_failures` gives the public reason, one-based batch number and worker slot, attempt number, phase, milliseconds since the batch started and whether Lev initiated a replacement. A slot can host different processes. A recovered attempt appears here even on success. Failures outside workers can leave this list empty. The helper never copies raw Codex stderr or classification inputs into these records.
 
+## Finding commonly confused labels
+
+Use a labeled development sample to find errors before choosing a new question. This command sends one live call and consumes account usage.
+
+```sh
+python benchmarks/measure.py local/development.json --live --confusions
+```
+
+The `confusions` array groups rows with the same question and ordered choices. Each group identifies its first dataset row (`first_row`), total items and correct count. The `errors` array lists wrong answers in descending order of frequency. All indices start at zero. For choices `["billing", "shipping"]`, an entry of `{"expected": 1, "predicted": 0, "count": 7}` means Lev classified seven shipping examples as billing. Use `["yes", "no"]` for rows without explicit choices.
+
+Each group's `by_choice` array gives the choice `index` and three counts for each observed label. For recall, divide `correct` by `expected`. For precision, divide `correct` by `predicted`. A zero denominator means the corresponding rate is undefined. Labels that were neither expected nor predicted are omitted. Sum the counts before computing rates across samples with the same choices.
+
+Counts are computed locally after the timed call. The report omits question text, examples and label names. Small groups can still reveal individual outcomes to someone with the dataset. Keep results local. The option requires a single call and cannot be combined with `--calls` greater than one.
+
+Review the most frequent mistakes on development data. If two labels overlap, explain the distinction in the question, keeping the choices fixed. Freeze the wording before comparing both questions on separate examples. Check each group's accuracy, token totals and elapsed time.
+
+### Banking77 and Emotion template comparison
+
+On 23 December 2026 we ran three sets of 1,000 previously unused texts on Windows with Node 24.24.0, Codex 0.180.0, Luna Low on Standard and 16 workers. Each set had 250 rows per task. We tested the original questions, the previous Emotion question with the original Banking77 question, and the [two new templates](../docs/template.md#banking77-and-emotion-examples). We changed only the question strings. The model never received expected labels. The templates reflect the datasets' labeling conventions.
+
+| Questions | Overall | Banking77 | Emotion | Love recall | Love precision | Tokens/item | Items/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 79.93% | 75.87% | 62.00% | 21/58 | 21/64 | 49.18 | 66.49 |
+| Previous | 82.13% | 76.00% | 71.47% | 30/58 | 30/60 | 49.88 | 46.79 |
+| Templates | 83.13% | 79.60% | 71.60% | 38/58 | 38/71 | 50.59 | 44.98 |
+
+Compared with the previous questions, the templates corrected 46 Banking77 errors and introduced 19. Confusing card arrival with a delivery estimate fell from nine cases to zero. Three cancellation requests were newly classified as reversed payments. Love recall improved on two of three sets, with eight additional true positives and three additional false positives overall. Only 58 examples carried the love label.
+
+Each template call averaged 50.10–51.20 tokens per item, counting input and output with cached input counted once. The 54-token target applies to this mixed workload. Other worker counts, text lengths and task proportions can change usage. Throughput divides judgments by the sum of call durations after discovery. Each call started a fresh server. The measured 3.9% slowdown versus the previous questions is based on only three calls per condition. All 144 batches reported usage without a recorded failure.
+
+We checked love recall on 2,000 additional Emotion texts. The template identified 99 of 168 love examples, up from 61. Precision rose from 43.0% to 50.5% and Emotion accuracy rose from 67.55% to 69.35%. Usage rose from 42.13 to 43.24 tokens per item. The two template calls took 24.14 and 9.71 seconds versus 9.53 and 10.68 seconds previously. Local tests overlapped this supplemental run, so these timings are unsuitable for estimating a speed change. All 64 batches reported usage.
+
+To rebuild the inputs offline, use the [pinned source files](#rebuilding-the-public-sample), Python 3.11+ and PyArrow. The [sample builder](template_samples.py) excludes the full evaluation pool and two earlier development samples by normalized text. It draws without replacement from the source training files, checks the three baseline hashes and writes nine mixed and four Emotion-only files to a new directory. No model fitting took place.
+
+```sh
+python benchmarks/template_samples.py local/osb local/template-samples
+```
+
+For a live check, set `LUNA_MAX_WORKERS=16` and run the following command from the repository root. Each invocation consumes account usage.
+
+```sh
+python benchmarks/measure.py local/template-samples/1-templates.json --live --confusions
+```
+
+The trial order was `base → previous → templates` for set 1, `previous → templates → base` for set 2 and `templates → base → previous` for set 3, with approximately 32 seconds between starts. For the supplemental check we ran `previous → templates` on `emotion1` and reversed that order on `emotion2`. Match the group using `first_row` in the corresponding input file. Love has index 2 in the six-choice group.
+
 ## Sustained throughput on one server
 
 Add `--calls N` to send the same public sample 1–100 times in sequence. Each call consumes account usage. For example, this command sends 6,000 judgments when the dataset contains 1,000 rows.

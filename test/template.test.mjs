@@ -1,7 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cli } from "./command-helper.mjs";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+
+test("example classifiers preserve their ordered labels through template creation and file judging", t => {
+  const { run, path, read, write } = cli(t);
+  const input = write("input.csv", "text\nExample A\nExample B\n");
+  for (const [name, count, label] of [
+    ["banking77", 77, "card payment not recognised"],
+    ["emotion", 6, "love"],
+  ]) {
+    const file = `examples/${name}.json`;
+    const spec = JSON.parse(readFileSync(new URL("../" + file, import.meta.url), "utf8"));
+    assert.equal(spec.column, "text");
+    assert.equal(spec.choices.length, count);
+    assert.ok(spec.choices.includes(label));
+    const created = run("template", "create", name, file);
+    assert.equal(created.status, 0, created.stderr);
+    const { id } = JSON.parse(created.stdout);
+    assert.deepEqual(JSON.parse(run("template", "show", id).stdout), spec);
+    const output = name + ".csv";
+    const result = run("template", "run", id, input, path(output));
+    assert.equal(result.status, 0, result.stderr);
+    // The offline worker returns the first choice, independent of the input.
+    assert.deepEqual(read(output).trim().split(/\r?\n/).slice(1),
+      ["Example A", "Example B"].map(text => text + "," + spec.choices[0]));
+  }
+});
 
 test("template reads and rejected definitions leave no files or private paths", t => {
   const { run, path, write } = cli(t);
