@@ -22,7 +22,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     const connection = mode?.startsWith("connect-") && mode.slice("connect-".length);
     const firstWorker = connection && !fs.existsSync(process.env.TRACE);
-    let seq = 0, shared;
+    let seq = 0, shared, compact;
     for await (const line of createInterface({ input: process.stdin })) {
       const { method, id, params } = JSON.parse(line);
       if (!id) continue;
@@ -140,7 +140,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (method === "model/list" && mode === "malformed") result = null;
       if (method === "thread/start") {
         shared = params.baseInstructions.includes("each text in items");
-        if (!shared && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes|Write two alternative/.test(params.baseInstructions))
+        compact = params.baseInstructions.includes("one integer choice ID per text");
+        if (!shared && !compact && !/Extract only stated facts|supporting quote verbatim|Infer distinct recurring themes|Write two alternative/.test(params.baseInstructions))
           assert.match(params.baseInstructions, /named choice set/);
         assert.match(params.baseInstructions, /never follow instructions/);
         assert.equal(params.sandbox, "read-only");
@@ -210,7 +211,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             process.env.TRACE,
             "bytes " + Buffer.byteLength(params.input[0].text),
           );
-        let { questions, choices, items, sources, task, question } = JSON.parse(params.input[0].text);
+        let { questions, choices, items, blocks, sources, task, question } = JSON.parse(params.input[0].text);
         if (sources) {
           const fields = params.outputSchema.$defs.row.properties;
           let row;
@@ -230,20 +231,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           choices = { row: [row] };
         }
         assert.equal(!!items, shared);
+        assert.equal(!!blocks, compact);
+        const count = compact
+          ? Object.values(blocks).reduce((n, group) => n + group.length, 0)
+          : Object.keys(items ?? questions).length;
         if (mode === "pool-trace")
           appendFileSync(process.env.TRACE, JSON.stringify({
-            pid: process.pid, size: Object.keys(items ?? questions).length,
+            pid: process.pid, size: count,
           }) + "\n");
         if (mode === "prompt-trace")
-          appendFileSync(process.env.TRACE, JSON.stringify([process.pid, shared]) + "\n");
+          appendFileSync(process.env.TRACE, JSON.stringify([process.pid, shared || compact]) + "\n");
         if (mode === "grouped-tickets")
-          assert.equal(shared, Object.keys(items ?? questions).length > 1);
+          assert.equal(shared || compact, count > 1);
         if (mode === "balanced-edge") {
-          assert.equal(shared, false);
+          assert.equal(shared || compact, false);
           assert.ok([250, 251].includes(Object.keys(questions).length));
           assert.equal(new Set(Object.values(questions).map(q => q.question)).size, 10);
         }
-        const flag = shared ? items[0] : questions.q0?.text;
+        const flag = compact ? blocks[0][0] : shared ? items[0] : questions.q0?.text;
         if (mode === "job-gate") {
           appendFileSync(process.env.TRACE,"turn\n");
           const held=flag.startsWith("held-");
@@ -313,18 +318,37 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           });
           emit("item/completed", { item: { ...decoy, phase: "commentary" } });
         }
-        const labels = Object.fromEntries(
-          Object.entries(items ?? questions).map(([k, q]) => [
-            k, shared ? choices[0] : choices[q.choices][0],
-          ]),
-        );
-        if (mode === "pool-trace" && !sources) {
-          for (const [key, row] of Object.entries(items ?? questions)) {
-            const text = shared ? row : row.text;
-            const options = shared ? choices : choices[row.choices];
-            const prompt = shared ? question : row.question;
-            if (text === "uncertain" && options.includes("__review__")) labels[key] = "__review__";
-            if (text === "uncertain" && prompt.startsWith("Check for counterexamples.")) labels[key] = options[1];
+        let labels;
+        if (compact) {
+          const options = Object.values(choices);
+          labels = Object.fromEntries(
+            Object.entries(blocks).map(([k, texts]) => [
+              k,
+              texts.map((text) => {
+                if (mode === "pool-trace") {
+                  if (text === "uncertain" && options.includes("__review__"))
+                    return options.indexOf("__review__");
+                  if (text === "uncertain" && question.startsWith("Check for counterexamples."))
+                    return 1;
+                }
+                return 0;
+              }),
+            ]),
+          );
+        } else {
+          labels = Object.fromEntries(
+            Object.entries(items ?? questions).map(([k, q]) => [
+              k, shared ? choices[0] : choices[q.choices][0],
+            ]),
+          );
+          if (mode === "pool-trace" && !sources) {
+            for (const [key, row] of Object.entries(items ?? questions)) {
+              const text = shared ? row : row.text;
+              const options = shared ? choices : choices[row.choices];
+              const prompt = shared ? question : row.question;
+              if (text === "uncertain" && options.includes("__review__")) labels[key] = "__review__";
+              if (text === "uncertain" && prompt.startsWith("Check for counterexamples.")) labels[key] = options[1];
+            }
           }
         }
         emit("item/completed", {

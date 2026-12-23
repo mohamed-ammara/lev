@@ -80,25 +80,32 @@ const items = validateItems({
 });
 for (const [limit, distinct] of [[10, 1], [20, 1], [30, 30], [40, 2], [50, 1]]) {
   const jobs = splitJobs(items, planBatch(items.length, limit).batchSize, true);
-  const payloads = jobs.map(job => JSON.stringify(batchFormat(job)));
+  const payloads = jobs.map(job => JSON.stringify(batchFormat(job, { compact: false })));
   assert.equal(new Set(payloads).size, distinct);
+  const compactPayloads = jobs.map(job => JSON.stringify(batchFormat(job)));
+  assert.equal(new Set(compactPayloads).size, distinct);
 }
 // Verify the actual grouped prompt and schema sequence against the v1.4.0
-// Colab trials. The older scaling study above used the original split order.
+// Colab trials (unweighted, legacy label format) and verify production defaults.
 for (const [limit, count, hash] of [
   [10, 20, "bd5c0e3615a0a6c0473e53ac5eae4a14c12f662742d73881641f8678801ca205"],
   [50, 50, "24b44b1b9c4523a55ee995e8ab471f1714fe0484ec692d58a2f52276803f1420"],
 ]) {
-  const jobs = planJobs(items, limit);
+  const jobs = planJobs(items, limit, () => 1);
   assert.equal(jobs.length, count);
   const prompts = createHash("sha256");
   for (const job of jobs) {
-    const { instructions, input, schema } = batchFormat(job);
+    const { instructions, input, schema } = batchFormat(job, { compact: false });
     assert.equal(job.length, items.length / count);
     prompts.update(JSON.stringify([instructions, input, schema]));
   }
   assert.equal(prompts.digest("hex"), hash, "v1.4.0 prompts at " + limit);
 }
+const prodJobs = planJobs(items, 10);
+assert.equal(prodJobs.length, 20);
+assert.ok(prodJobs.every(job => job.length === 500));
+assert.equal(prodJobs.filter(job => Boolean(batchFormat(job).input.blocks)).length, 12);
+assert.equal(prodJobs.filter(job => Boolean(batchFormat(job).input.items)).length, 8);
 console.log("Verified grouped synthetic prompts and schemas at 10 and 50 workers");
 const affinity = JSON.parse(readFileSync("benchmarks/colab-affinity.json"));
 assert.equal(affinity.results.length, 12);

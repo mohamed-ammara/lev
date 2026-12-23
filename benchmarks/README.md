@@ -289,6 +289,129 @@ python benchmarks/measure.py local/template-samples/1-templates.json --live --co
 
 The trial order was `base → previous → templates` for set 1, `previous → templates → base` for set 2 and `templates → base → previous` for set 3, with approximately 32 seconds between starts. For the supplemental check we ran `previous → templates` on `emotion1` and reversed that order on `emotion2`. Match the group using `first_row` in the corresponding input file. Love has index 2 in the six-choice group.
 
+### Phase 7.4 · Compact choice formats
+
+The [experimental formatter](choice-ids.mjs) changes how a worker receives texts and returns answers for batches that share a question and an ordered choice list. The MCP response still contains the original labels. Singletons, mixed batches and extraction use the production formatter. The experiment stays outside the package and leaves the default unchanged.
+
+The development screen used one separate 1,000-text sample. Returning integer IDs under individual text keys (`keyed`) used 48.95 tokens per item and scored 82.8%. Grouping eight texts under one key (`ids8`) used 35.24 tokens and scored 82.5%. We took two four-text formats forward to measure how much of the saving came from grouping alone. Both require an array of the exact length for each key, including the final partial group. The decoder rejects malformed replies but cannot detect a model that swaps two valid answers within an array.
+
+We reused the [three template samples](#banking77-and-emotion-template-comparison) on 23 December 2026. Each build saw the same 3,000 texts, 750 per task. We verified request hashes and kept expected labels out of the model input. Windows, Node 24.24.0, Codex 0.180.0, Luna Low on Standard and 16 workers matched the template study. The control was a fresh run of `0ef6322`.
+
+| Format | Overall | Banking77 | Emotion | Love recall | Input/item | Output/item | Total/item | Items/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 83.03% | 80.53% | 70.67% | 39/58 | 43.98 | 6.91 | 50.89 | 45.03 |
+| Labels in groups of four (`labels4`) | 82.30% | 75.73% | 72.00% | 42/58 | 35.41 | 5.81 | 41.22 | 51.25 |
+| IDs in groups of four (`ids4`) | 82.27% | 77.33% | 68.27% | 41/58 | 33.12 | 4.36 | 37.48 | 29.23 |
+
+Neither format met all three targets of at least 83% accuracy, fewer than 48 tokens per item and at least 10% higher throughput than the control. Grouping full labels saved 19.0% of tokens and increased throughput by 13.8%, but cost 36 correct Banking77 answers. IDs saved 26.4% of tokens. They corrected 107 errors and introduced 130, with net gains on SST-2 (+6) and AG News (+13) and losses on Emotion (−18) and Banking77 (−24).
+
+For sets 1, 2 and 3, call times in seconds were 22.73 / 21.51 / 22.37 for the control, 20.06 / 17.78 / 20.69 for grouped labels and 17.88 / 17.72 / 67.02 for grouped IDs. The slow ID call completed with valid answers and full token metering. We retained it in the totals. The measurements do not establish the cause of the delay.
+
+We ran one fresh server per call, with about 32 seconds between starts. The order was default → IDs → labels, IDs → labels → default, then labels → default → IDs. All 144 validation batches reported usage. Tokens include input and output, counting cached input once. Throughput divides total items by summed call time, excluding pauses. Three calls per build do not establish sustained speed.
+
+To prepare a disposable candidate, first [rebuild the samples](#banking77-and-emotion-template-comparison). Choose a new directory under an existing parent. The following commands build the candidate and check the request offline.
+
+```sh
+node benchmarks/prepare-choice-ids.mjs ids4 local/ids4
+python benchmarks/compare.py local/template-samples/1-templates.json --baseline . --candidate local/ids4 --workers 16 --min-start-interval 32
+```
+
+The other modes are `legacy`, `labels4`, `keyed`, `ids8`, [`adaptive4`](#adaptive-formatting-on-fresh-samples), [`adaptive4w`](#weighted-four-item-adaptive-formatting) and [`adaptive`](#adaptive-throughput-follow-up). Add `--live` to the Python command for a [paired comparison](#paired-regression-checks) that consumes account usage. It runs four pairs on the specified sample by default. The study above rotated three builds across three samples.
+
+### Adaptive formatting on fresh samples
+
+The original adaptive experiment (now `adaptive4`) uses four-text blocks of integer IDs only when every text in a batch shares a question and an ordered list of exactly two or four choices. All other batches keep the original format. The rule uses only the shared batch structure and choice count.
+
+On 23 December 2026 we tested the rule against `0ef6322` on four new samples of 1,000 distinct texts each. Each sample had 250 examples per task with the same questions as the template study. Each build saw the same texts in the same order. Offline replay verified that 32 of 64 worker batches used ID blocks and the other 32 retained identical instructions, inputs and schemas. In a separate offline check, the decoder restored all 4,000 supplied labels in their original order.
+
+| Format | Correct | Accuracy | Input/item | Output/item | Total/item | Items/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 3,282 | 82.05% | 43.96 | 6.41 | 50.37 | 51.10 |
+| Adaptive | 3,302 | 82.55% | 38.93 | 6.22 | 45.15 | 45.73 |
+
+| Task | Default | Adaptive | Corrected | Newly wrong |
+| --- | ---: | ---: | ---: | ---: |
+| SST-2 | 917/1,000 | 927/1,000 | 31 | 21 |
+| AG News | 880/1,000 | 887/1,000 | 29 | 22 |
+| Emotion | 692/1,000 | 685/1,000 | 15 | 22 |
+| Banking77 | 793/1,000 | 803/1,000 | 32 | 22 |
+| All tasks | 3,282/4,000 | 3,302/4,000 | 107 | 87 |
+
+Adaptive formatting saved 20,870 tokens (10.4%) across 4,000 texts. Every sample came in below 48 tokens per item. Shorter inputs accounted for 20,133 of the tokens saved. SST-2 and AG News gained 17 correct answers together. The remaining three came from tasks whose format stayed identical. Love recall within Emotion was 34/64 versus 36/64 for the default. Differences on unchanged tasks show how much the model can vary between calls.
+
+The observed overall gain was 0.50 percentage points. An approximate 95% interval from paired per-text correctness differences spans −0.18 to +1.18 points. It ignores correlation within batches and variation between runs. Throughput fell 10.5% overall, with adaptive faster on two samples and slower on two. The candidate missed both the 83% accuracy target and the 10% speedup target and remains benchmark-only.
+
+We ran the default first on samples 1 and 4 and adaptive first on samples 2 and 3. All 128 batches reported usage without failures. Each call used a fresh server on Windows, Node 24.24.0, Codex 0.180.0, 16 workers and Luna Low on Standard with at least 32 seconds between starts. Tokens count input and output, including cached input once. Throughput divides all 4,000 judgments by the sum of timed calls for each build. Four pairs give limited evidence about sustained speed.
+
+To reproduce the inputs, use the [pinned sources](#rebuilding-the-public-sample) and Python 3.11+ with PyArrow. The sample builder excludes the evaluation pool, both earlier development samples and all five template validation samples. It verifies hashes for all four new files. These commands build the candidate and check the first pair offline.
+
+```sh
+python benchmarks/template_samples.py local/osb local/adaptive-samples --adaptive
+node benchmarks/prepare-choice-ids.mjs adaptive4 local/adaptive
+python benchmarks/compare.py local/adaptive-samples/1-adaptive.json --baseline . --candidate local/adaptive --workers 16 --min-start-interval 32
+```
+
+For the same eight live calls, set `LUNA_MAX_WORKERS=16` and `LUNA_REQUIRE_CLEAN_PROFILE=1` and run [measure.py](measure.py) with `--live --confusions` once per sample from each build's directory, in the order above. Use absolute paths for the script and data. This consumes account usage. Use each group’s `first_row` to look up its choice count in the corresponding input file. Group order varies by sample.
+
+### Adaptive throughput follow-up
+
+We traced worker timings on two earlier samples. On set 4, the last worker handled the same 63 Banking77 texts in both builds. It finished at 22.72 seconds with the default and 22.44 with the original adaptive format. The adaptive worker submitted its turn at 1.78 seconds, began its answer at 14.97 and finished at 22.44. The earlier 10.5% slowdown did not repeat on this pair. The traces locate the wait but cannot separate model, service and network delays.
+
+The revised `adaptive` mode keeps the worker count fixed. It weights groups with 32 or more choices at 2, binary groups at 1.25 and other groups at 1. For the balanced mixed workload this assigns 4 workers to SST-2, 3 to AG News, 3 to Emotion and 6 to Banking77. The largest Banking77 batch drops from 63 to 42 texts. Two- and four-choice tasks now use blocks of up to eight integer IDs to offset the extra copies of the Banking77 choices and question. The other tasks still return exact labels. The weights are experimental and the only large choice set in this study had 77 labels.
+
+We used three new 1,000-text samples for validation. Each had 250 examples per task. Each build received the same three MCP requests, with expected labels kept local. Runs used fresh servers on Windows, 16 workers, Luna Low on Standard and starts at least 32 seconds apart. The order was original adaptive → revised adaptive → default, then revised adaptive → default → original adaptive, then default → original adaptive → revised adaptive. The validation calls ran without timing instrumentation.
+
+| Format | Accuracy | Banking77 | Emotion | Love recall | Tokens/item | Items/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 82.80% | 602/750 | 543/750 | 38/61 | 50.65 | 41.92 |
+| Original adaptive | 82.50% | 599/750 | 540/750 | 38/61 | 44.71 | 43.82 |
+| Revised adaptive | 82.47% | 590/750 | 551/750 | 36/61 | 45.04 | 56.31 |
+
+| Format | Set 1 (s) | Set 2 (s) | Set 3 (s) | Total (s) | Input/item | Output/item |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 23.23 | 25.51 | 22.82 | 71.56 | 43.59 | 7.05 |
+| Original adaptive | 23.64 | 22.43 | 22.39 | 68.46 | 38.56 | 6.16 |
+| Revised adaptive | 17.83 | 17.29 | 18.16 | 53.28 | 39.02 | 6.01 |
+
+The revised mode was fastest on all three samples. It improved pooled throughput by 28.5% over the original adaptive mode and 34.3% over the default. It used 0.33 more tokens per text than the original adaptive build, retaining 94.5% of its savings. It saved 16,819 tokens (11.1%) against the default. All 144 validation batches reported usage without failures.
+
+The revised mode scored 2,474 correct against 2,475 for the original adaptive mode and 2,484 for the default. Relative to the original adaptive mode, it gained 11 correct Emotion and three SST-2 answers but lost nine Banking77 and six AG News answers. Love recall fell by two examples. The revised mode met the speed and token targets but missed 83% accuracy, so the change remains in the benchmark candidate.
+
+Throughput uses total judgments divided by summed call duration, excluding pauses. Inputs include cached tokens once. Three calls per build cannot establish sustained performance. The production default still uses equal weights and full labels.
+
+To reproduce the offline plans, start from the [pinned sources](#rebuilding-the-public-sample) and use new output directories. The sample builder excludes the previous adaptive sets and verifies the three new hashes.
+
+```sh
+python benchmarks/template_samples.py local/osb local/throughput --throughput
+node benchmarks/prepare-choice-ids.mjs adaptive4 local/original-adaptive
+node benchmarks/prepare-choice-ids.mjs adaptive local/revised-adaptive
+python benchmarks/compare.py local/throughput/1-throughput.json --baseline local/original-adaptive --candidate local/revised-adaptive --workers 16 --min-start-interval 32
+```
+
+For live measurements, use the [single-call procedure](#adaptive-formatting-on-fresh-samples) from each build directory with the order above. The default is the repository root. These nine calls consume account usage.
+
+### Weighted four-item adaptive formatting
+
+A follow-up analysis showed that eight-item ID blocks (`adaptive`) caused most of the remaining accuracy gap against the legacy format on SST-2 and AG News, while four-item ID blocks (`adaptive4`) preserved accuracy on both tasks. Combining four-item integer ID blocks for shared two- and four-choice batches with weighted worker allocation (`adaptive4w`) met all three Phase 7.4 targets and is now Lev's production default.
+
+On 23 December 2026 we evaluated `legacy` (pre-Phase 7.4 default), `adaptive` (eight-item blocks + weighted workers) and `adaptive4w` (four-item blocks + weighted workers) on three new 1,000-text mixed samples (250 per task, excluding all prior studies). Offline replay confirmed that `adaptive4w` and `adaptive` differed only on the 21 two- and four-choice batches and kept all 27 Emotion and Banking77 batches identical. Each call used a fresh server on Windows, Node 24.24.0, Codex 0.180.0, Luna Low on Standard, 16 workers and starts at least 32 seconds apart. One earlier attempt at set 1 `adaptive` failed on a single batch (`Codex request failed`, 15/16 metered batches) and was excluded from the totals below. All nine scored calls (144/144 metered batches) completed without failures.
+
+| Configuration | Accuracy | SST-2 | AG News | Emotion | Love recall | Banking77 | Input/item | Output/item | Total/item | Items/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy default | 83.27% (2,498) | 697 | 659 | 539 | 39/59 | 603/750 | 43.83 | 7.10 | 50.93 | 42.51 |
+| `adaptive` (8-item + weighted) | 82.87% (2,486) | 685 | 652 | 533 | 39/59 | 616/750 | 39.26 | 6.12 | 45.38 | 48.73 |
+| **`adaptive4w` (4-item + weighted)** | **83.63% (2,509)** | **695** | **668** | **533** | **39/59** | **613/750** | **40.25** | **6.95** | **47.20** | **49.57** |
+
+Against the legacy default, `adaptive4w` improved accuracy by +0.37 percentage points (95% paired CI −0.53 to +1.26 points), saved 11,175 tokens (−7.3%, all three sets below 48 tokens/item) and increased pooled throughput by +16.6% (median +25.2%, 54.86 vs 43.82 items/s). Against `adaptive`, reducing block width from eight to four recovered +16 on AG News (95% CI +0.49 to +3.78 points, exact McNemar p = 0.0166) and +10 on SST-2 while keeping Emotion tied (533 vs 533) and Banking77 within three answers (613 vs 616).
+
+To reproduce the offline plans, start from the [pinned sources](#rebuilding-the-public-sample) and use new output directories.
+
+```sh
+python benchmarks/template_samples.py local/osb local/adaptive4w-samples --adaptive4w
+node benchmarks/prepare-choice-ids.mjs legacy local/legacy
+python benchmarks/compare.py local/adaptive4w-samples/1-adaptive4w.json --baseline local/legacy --candidate . --workers 16 --min-start-interval 32
+```
+
 ## Sustained throughput on one server
 
 Add `--calls N` to send the same public sample 1–100 times in sequence. Each call consumes account usage. For example, this command sends 6,000 judgments when the dataset contains 1,000 rows.

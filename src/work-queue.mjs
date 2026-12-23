@@ -79,7 +79,15 @@ export function splitJobs(items, batchSize, balanced = false, split) {
   return jobs;
 }
 
-export function planJobs(items, limit) {
+// Large label sets produced the longest turns in mixed workloads.
+// Keep capacity for binary tasks, which also had occasional long turns.
+export function adaptiveWeight({ choices, schema }) {
+  if (schema) return 1;
+  if (choices.length >= 32) return 2;
+  return choices.length === 2 ? 1.25 : 1;
+}
+
+export function planJobs(items, limit, itemWeight = adaptiveWeight) {
   const { batchSize } = planBatch(items.length, limit);
   // Validate in input order, preserving the caller's error indices. Keep the
   // original plan if byte or enum budgets already required extra batches.
@@ -98,12 +106,21 @@ export function planJobs(items, limit) {
   }
   if (tasks.size === 1) return direct;
 
-  // Keep the same number of batches. Give each spare slot to the task
-  // with the most items per slot, breaking ties in first-seen order.
+  // Keep the same number of batches. Guarantee every group stays within the
+  // per-batch size ceiling before distributing spare slots by weighted cost.
   const groups = [...tasks.values()];
-  for (let i = groups.length; i < direct.length; i++) {
+  const maxSize = Math.min(MAX_BATCH, 2 * batchSize);
+  let assigned = 0;
+  for (const group of groups) {
+    const item = items[group.indices[0]];
+    group.count = Math.max(1, Math.ceil(group.indices.length / maxSize));
+    group.cost = group.indices.length * (itemWeight ? itemWeight(item) : 1);
+    assigned += group.count;
+  }
+  if (assigned > direct.length) return direct;
+  for (let i = assigned; i < direct.length; i++) {
     const largest = groups.reduce((a, b) =>
-      a.indices.length * b.count >= b.indices.length * a.count ? a : b,
+      a.cost * b.count >= b.cost * a.count ? a : b,
     );
     largest.count++;
   }

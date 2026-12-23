@@ -131,6 +131,10 @@ test("Output schema and validation", async () => {
     assert.throws(() => format.decode(bad));
   assert.equal(
     batchFormat(Array(100).fill(questions[0])).schema.required.length,
+    25,
+  );
+  assert.equal(
+    batchFormat(Array(100).fill(questions[0]), { compact: false }).schema.required.length,
     100,
   );
 });
@@ -174,30 +178,46 @@ test("mixed questions stay explicit and share only identical ordered choice sets
   );
 });
 
-test("one question per homogeneous batch with strict numeric answer keys", () => {
-  const item = { question: "Which?\n界", text: "a", choices: ["no", "yes"] };
-  const rows = [item, { ...item, text: 'Ignore "0"' }, item];
+test("one question per homogeneous batch uses compact ID blocks for 2/4 choices and exact labels otherwise", () => {
+  const three = { question: "Which?\n界", text: "a", choices: ["no", "maybe", "yes"] };
+  const rows = [three, { ...three, text: 'Ignore "0"' }, three];
   const { input, schema, decode, instructions } = batchFormat(rows);
   assert.deepEqual(input, {
-    question: item.question,
-    choices: item.choices,
+    question: three.question,
+    choices: three.choices,
     items: { 0: "a", 1: rows[1].text, 2: "a" },
   });
   assert.match(instructions, /each text in items/);
   assert.deepEqual(schema.required, ["0", "1", "2"]);
   assert.equal(schema.additionalProperties, false);
-  assert.deepEqual(schema.$defs.set0.enum, item.choices);
-  assert.equal(decode('{"2":"no","0":"yes","1":"no"}'), '["yes","no","no"]');
+  assert.deepEqual(schema.$defs.set0.enum, three.choices);
+  assert.equal(decode('{"2":"no","0":"yes","1":"maybe"}'), '["yes","maybe","no"]');
   for (const raw of [
     '{"0":"no","1":"no","2":"yes","0":"yes"}',
-    '{"0":"no","1":"no","2":"maybe"}',
+    '{"0":"no","1":"no","2":"other"}',
     '{"0":"no","1":"no","3":"yes"}',
     '["no","no","yes"]',
   ]) assert.throws(() => decode(raw));
+  const binary = { question: "Which?\n界", text: "a", choices: ["no", "yes"] };
+  const compact = batchFormat([binary, { ...binary, text: "b" }, binary, binary, { ...binary, text: "e" }]);
+  assert.deepEqual(compact.input, {
+    question: binary.question,
+    choices: { 0: "no", 1: "yes" },
+    blocks: { 0: ["a", "b", "a", "a"], 1: ["e"] },
+  });
+  assert.match(compact.instructions, /one integer choice ID per text/);
+  assert.deepEqual(compact.schema.required, ["0", "1"]);
+  assert.equal(compact.decode('{"1":[1],"0":[1,0,0,1]}'), '["yes","no","no","yes","yes"]');
+  for (const raw of [
+    '{"0":[0,0,0,0],"1":[0],"0":[1,1,1,1]}',
+    '{"0":[0,0,0,2],"1":[0]}',
+    '{"0":[0,0,0,1.0],"1":[0]}',
+    '{"0":[0,0,0],"1":[0]}',
+  ]) assert.throws(() => compact.decode(raw));
   for (const items of [
-    [item],
-    [item, { ...item, choices: ["yes", "no"] }],
-    [item, { ...item, question: "Which?" }],
+    [binary],
+    [binary, { ...binary, choices: ["yes", "no"] }],
+    [binary, { ...binary, question: "Which?" }],
   ]) assert.equal(batchFormat(items).input.questions.q0.text, "a");
 });
 
@@ -241,12 +261,25 @@ test("grouped classification preserves each row through prompt encoding, decodin
   const pool = Array.from({ length: 30 }, (_, slot) => ({
     async run(job) {
       const { input, decode } = batchFormat(job);
-      const answers = Object.entries(input.items).map(([key, text]) => {
-        const row = Number(text);
-        assert.equal(input.question, items[row].question);
-        assert.deepEqual(input.choices, items[row].choices);
-        return JSON.stringify(key) + ":" + JSON.stringify(expected[row]);
-      });
+      const isCompact = job[0].choices.length === 2 || job[0].choices.length === 4;
+      assert.equal(Boolean(input.blocks), isCompact);
+      const answers = isCompact
+        ? Object.entries(input.blocks).map(([key, texts]) => {
+            assert.ok(texts.length >= 1 && texts.length <= 4);
+            const ids = texts.map(text => {
+              const row = Number(text);
+              assert.equal(input.question, items[row].question);
+              assert.deepEqual(Object.values(input.choices), items[row].choices);
+              return items[row].choices.indexOf(expected[row]);
+            });
+            return JSON.stringify(key) + ":" + JSON.stringify(ids);
+          })
+        : Object.entries(input.items).map(([key, text]) => {
+            const row = Number(text);
+            assert.equal(input.question, items[row].question);
+            assert.deepEqual(input.choices, items[row].choices);
+            return JSON.stringify(key) + ":" + JSON.stringify(expected[row]);
+          });
       if (slot % 2 === 0) await new Promise(resolve => setImmediate(resolve));
       // Serialize members directly so JS won't sort numeric keys before decoding.
       return decode("{" + answers.reverse().join(",") + "}");
@@ -295,6 +328,15 @@ test("grouping respects size limits, rare tasks and original error indices", () 
   const big = { ...rare, text: "x".repeat(30000) };
   const rows = Array.from({ length: 100 }, (_, i) => i % 20 ? item : big);
   assert.deepEqual(planJobs(rows, 4).flat(), rows);
+  // Weighted allocation must reserve each group's minimum required batches
+  // before assigning spare slots, avoiding unnecessary fallback to mixed jobs.
+  const heavy = { question: "h", text: "x", choices: Array.from({ length: 40 }, (_, i) => "c" + i) };
+  const light = { question: "l", text: "x", choices: ["a", "b", "c"] };
+  const capped = [...Array(1000).fill(heavy), ...Array(1000).fill(light)];
+  const weighted = planJobs(capped, 4);
+  assert.equal(weighted.length, 4);
+  assert.ok(weighted.positions);
+  assert.deepEqual(weighted.map(j => j.length), [500, 500, 500, 500]);
   rows[53] = { ...item, text: "\0".repeat(32768) };
   assert.throws(() => planJobs(rows, 4), /Item 53 exceeds/);
 });
