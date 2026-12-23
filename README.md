@@ -29,7 +29,7 @@ Three new CLI commands let you run and monitor file workflows. The [15 MCP tools
 
 - Run `lev pipeline flow.json` to filter, deduplicate, evaluate and rank rows. Start with the [example workflow](docs/pipeline.md) and enable checkpoints to reuse completed judgments.
 - Run `lev jobs submit flow.json` to process the same file in the background. Use the returned ID to [check progress, pause, resume or cancel](docs/jobs.md). Batches already running can still consume tokens.
-- Run `lev dashboard` and open the private URL it prints. The [read-only dashboard](docs/dashboard.md) shows job status and token usage. An asterisk marks incomplete totals.
+- Run `lev dashboard` and open the private URL it prints. The [local dashboard](docs/dashboard.md) shows background jobs, live calls, usage trends and benchmark comparisons. Enable `LUNA_STATS=1` in each CLI or MCP process you want to track. Import a completed report with `lev benchmarks import report.json --source colab`.
 
 ## Discovery, adaptive classification and prompt optimization in v1.9.0
 
@@ -458,7 +458,7 @@ Lev stores a digest, choice index and timestamp in up to 65,536 slots under `lev
 
 ## Local usage history
 
-Set `LUNA_STATS=1` and restart Lev to save one summary per scheduler call to `~/.lev/usage.jsonl`. Optional `LUNA_PROJECT` groups calls under a name of 1 to 64 ASCII letters, digits, dots, hyphens or underscores. The default is `default`. Keep project names free of personal information.
+Set `LUNA_STATS=1` and restart Lev to save one summary per scheduler call to `~/.lev/usage.jsonl`. Summaries include the start time, source, operation and requested service tier. The [dashboard](docs/dashboard.md) reads the last 30 days and temporary progress files in `~/.lev/active`. Optional `LUNA_PROJECT` groups calls under a name of 1 to 64 ASCII letters, digits, dots, hyphens or underscores. The default is `default`. Keep project names free of personal information.
 
 Run `lev stats today`, `lev stats 2026-12-21` or `lev stats all movies`. The JSON report includes project totals, completed items, failed calls and attempts, token counts, elapsed processing time and throughput. Dates use local call start time. Cached tokens are part of input. Totals include reported usage from failed turns, even when their answers were invalid. The benchmark runners disable history. Missing telemetry and failed calls can leave totals incomplete. Check `complete` before interpreting them. Abrupt exits may leave no record.
 

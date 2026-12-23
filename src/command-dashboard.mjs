@@ -3,6 +3,8 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { list } from "./command-jobs.mjs";
 import { page } from "./dashboard-page.mjs";
+import { activeCalls, usageReader } from "./dashboard-usage.mjs";
+import { reportReader } from "./command-benchmarks.mjs";
 
 export const help = "dashboard";
 const keys = ["started","updated","rows","written","tokens","turns","checkpoint_hits",
@@ -26,8 +28,17 @@ export function snapshot(rows) {
   });
 }
 
-export async function serve(read=list) {
+export async function serve(read=list, dir) {
   const path = "/"+randomUUID()+"/";
+  const usage = usageReader(dir?.history);
+  const benchmarks = reportReader(dir?.benchmarks);
+  async function overview() {
+    const sections = await Promise.allSettled([
+      Promise.resolve().then(read).then(snapshot), usage(), activeCalls(dir?.active), benchmarks(),
+    ]);
+    return Object.fromEntries(["jobs","usage","active","benchmarks"].map((key,i) =>
+      [key, sections[i].status === "fulfilled" ? sections[i].value : null]));
+  }
   const server = createServer(async (req,res)=>{
     res.setHeader("Cache-Control","no-store");
     res.setHeader("Referrer-Policy","no-referrer");
@@ -35,7 +46,7 @@ export async function serve(read=list) {
     res.setHeader("X-Content-Type-Options","nosniff");
     if (req.method!=="GET" || req.headers.host!==host ||
         (req.headers.origin && req.headers.origin!=="http://"+host) ||
-        ![path,path+"jobs"].includes(req.url)) {
+        ![path,path+"jobs",path+"overview"].includes(req.url)) {
       res.writeHead(404).end();
       return;
     }
@@ -44,7 +55,7 @@ export async function serve(read=list) {
       return;
     }
     try {
-      const body = JSON.stringify(snapshot(await read()));
+      const body = JSON.stringify(req.url===path+"jobs" ? snapshot(await read()) : await overview());
       res.writeHead(200,{"Content-Type":"application/json"}).end(body);
     } catch { res.writeHead(503).end(); }
   });

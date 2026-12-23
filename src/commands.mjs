@@ -11,14 +11,14 @@ const names = readdirSync(new URL(".", import.meta.url), { withFileTypes: true }
 export const hasCommand = name => names.includes(name);
 export function commands() { return names.join(", "); }
 
-export function commandContext() {
+export function commandContext(method, source = "cli") {
   return {
     get config() {
       meteringEnabled();
       requireCleanProfile();
       statsProject();
       validateCacheDir(process.env.LUNA_CACHE_DIR);
-      return settings();
+      return { ...settings(), source, method };
     },
     get limit() { return workerLimit(process.env.LUNA_MAX_WORKERS); },
   };
@@ -32,7 +32,7 @@ export async function dispatch(name, args) {
     console.log("lev " + command.help);
   } else {
     try {
-      const value = await command.run(args, commandContext());
+      const value = await command.run(args, commandContext(name));
       if (value !== undefined) console.log(JSON.stringify(value));
     } finally {
       close();

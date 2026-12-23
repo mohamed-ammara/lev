@@ -92,7 +92,7 @@ function enqueue(id, params, bytes) {
     );
   }
   try {
-    config = { ...settings(), budget: params.budget };
+    config = { ...settings(), budget: params.budget, source: "mcp", method: params.name };
   } catch {
     return failure(
       id,

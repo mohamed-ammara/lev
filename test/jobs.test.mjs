@@ -38,6 +38,7 @@ test("detached job reaches a terminal state and refuses invalid IDs",async t=>{
   const {run,env,write,read,path}=cli(t);
   // Pass the mock preload through to the detached Node process too.
   env.NODE_OPTIONS="--import="+pathToFileURL(resolve("test/mock-codex.mjs")).href;
+  env.LUNA_STATS="1";
   write("input.csv","text\nhello");
   const manifest = write("job.json",JSON.stringify({
     source:"input.csv",column:"text",output:"out.jsonl",steps:[{filter:{condition:"OK?"}}]
@@ -64,6 +65,8 @@ test("detached job reaches a terminal state and refuses invalid IDs",async t=>{
   }
   await Promise.all(readers);
   assert.equal(row.state,"completed",JSON.stringify(row));
+  const usage=JSON.parse(read(".lev/usage.jsonl"));
+  assert.deepEqual([usage.source,usage.method,usage.tier],["job","pipeline","standard"]);
   assert.equal(JSON.parse(read("out.jsonl")).row.text,"hello");
   assert.equal(run("jobs","pause",id).status,1);
   assert.equal(run("jobs","status","../bad").status,1);

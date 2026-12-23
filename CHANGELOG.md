@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- View live activity, daily throughput, token use, background jobs and benchmark comparisons in `lev dashboard`. Call tracking remains opt-in with `LUNA_STATS=1`. Use `lev benchmarks import report.json` to add a saved benchmark.
+
 ## 1.10.0 - 2026-12-22
 
 - Run up to 12 filtering, deduplication, evaluation and ranking stages with `lev pipeline flow.json`. Checkpoints let you reuse completed judgments after an interruption. Ranking writes candidate rows to a private temporary file and preserves input order for ties. (#21)

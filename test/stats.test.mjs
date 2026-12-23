@@ -24,6 +24,9 @@ test("history persists across processes, filters projects and flags incomplete u
   assert.equal(report().totals.calls, 0);
   Object.assign(env, { LUNA_STATS: "1", LUNA_PROJECT: "movies", LUNA_METER: "0" });
   request("private text");
+  const first = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual([first.source,first.method,first.tier], ["mcp","judge","default"]);
+  assert.ok(Number.isSafeInteger(first.started));
   assert.equal(report().totals.input_tokens, 19);
   assert.equal(report().projects.movies.output_tokens, 3);
   assert.equal(report().complete, true);
