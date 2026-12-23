@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 - 2026-12-23
 
 - View live activity, daily throughput, token use, background jobs and benchmark comparisons in `lev dashboard`. Call tracking remains opt-in with `LUNA_STATS=1`. Use `lev benchmarks import report.json` to add a saved benchmark.
+- Recover from additional Codex connection failures before submitting a turn. The existing single retry allowance and deadline still apply. Lev never replays a submitted turn.
+- Balance the order of paired benchmark trials, optionally space trial starts and report throughput including setup and waits.
 
 ## 1.10.0 - 2026-12-22
 

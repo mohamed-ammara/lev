@@ -23,13 +23,20 @@ On Windows, Lev can use the CLI bundled with [Codex Desktop](https://developers.
 
 [See what the assistant will do](INSTALL.md) · [Set it up yourself](#manual-setup)
 
-## What's new in v1.10.0
+## What's new in v1.11.0
+
+- Run `lev dashboard` to see active calls, daily throughput, token use and background jobs. Set `LUNA_STATS=1` in each CLI or MCP process you want to track. [Dashboard setup and privacy](docs/dashboard.md)
+- Import a completed benchmark with `lev benchmarks import report.json --source colab`. Compare accuracy, speed and tokens per item on the Benchmarks tab.
+- Lev can now retry more connection failures before a turn is submitted. The retry shares the original deadline. Submitted turns are never replayed.
+- [Paired benchmarks](benchmarks/README.md#paired-regression-checks) balance trial order and report wall-clock throughput including setup and waits. Trial spacing affects only the benchmark runner.
+
+## File pipelines and background jobs in v1.10.0
 
 Three new CLI commands let you run and monitor file workflows. The [15 MCP tools](#tools) are unchanged.
 
 - Run `lev pipeline flow.json` to filter, deduplicate, evaluate and rank rows. Start with the [example workflow](docs/pipeline.md) and enable checkpoints to reuse completed judgments.
 - Run `lev jobs submit flow.json` to process the same file in the background. Use the returned ID to [check progress, pause, resume or cancel](docs/jobs.md). Batches already running can still consume tokens.
-- Run `lev dashboard` and open the private URL it prints. The [local dashboard](docs/dashboard.md) shows background jobs, live calls, usage trends and benchmark comparisons. Enable `LUNA_STATS=1` in each CLI or MCP process you want to track. Import a completed report with `lev benchmarks import report.json --source colab`.
+- Run `lev dashboard` and open the private URL it prints to monitor job progress and token usage.
 
 ## Discovery, adaptive classification and prompt optimization in v1.9.0
 
